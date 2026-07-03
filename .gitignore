@@ -24,3 +24,7 @@ chat-service/coverage/
 chat-service/dist/
 k8s/app/secret.local.yaml
 .idea/
+
+# Local Qwen AI files
+.venv-qwen/
+models/
