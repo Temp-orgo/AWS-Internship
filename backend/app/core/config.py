@@ -4,7 +4,6 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 ROOT_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
 
 
@@ -45,7 +44,10 @@ class Settings(BaseSettings):
         if not raw:
             return []
         if raw.startswith("["):
-            return json.loads(raw)
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(item) for item in parsed]
+            return []
         return [item.strip() for item in raw.split(",") if item.strip()]
 
     @property

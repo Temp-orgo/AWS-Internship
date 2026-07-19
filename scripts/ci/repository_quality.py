@@ -37,13 +37,7 @@ TEXT_SUFFIXES = {
     ".yaml",
     ".yml",
 }
-PRIVATE_KEY_MARKERS = (
-    "-----BEGIN DSA PRIVATE KEY-----",
-    "-----BEGIN EC PRIVATE KEY-----",
-    "-----BEGIN OPENSSH PRIVATE KEY-----",
-    "-----BEGIN PRIVATE KEY-----",
-    "-----BEGIN RSA PRIVATE KEY-----",
-)
+PRIVATE_KEY_TYPES = ("DSA", "EC", "OPENSSH", "", "RSA")
 TRAILING_WHITESPACE_EXCLUDES = {"repomix-output.xml"}
 
 
@@ -107,7 +101,9 @@ def check_text_file(path: Path, text: str, errors: list[str]) -> None:
         if stripped_newline.startswith(("<<<<<<< ", "=======", ">>>>>>> ")):
             errors.append(f"{rel}:{index}: possible merge conflict marker")
 
-    for marker in PRIVATE_KEY_MARKERS:
+    for key_type in PRIVATE_KEY_TYPES:
+        label = f"{key_type} PRIVATE KEY".strip()
+        marker = f"-----BEGIN {label}-----"
         if marker in text:
             errors.append(f"{rel}: contains private key marker {marker}")
 

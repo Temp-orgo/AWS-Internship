@@ -5,9 +5,9 @@ Revises: 0002_two_sided_platform
 Create Date: 2026-06-22
 """
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 revision = "0003_bigint_job_salaries"
 down_revision = "0002_two_sided_platform"

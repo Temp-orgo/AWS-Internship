@@ -6,7 +6,6 @@ from app.db.database import get_db
 from app.dependencies import require_role
 from app.routers.platform_helpers import serialize_job_application_detail, serialize_job_posting
 
-
 router = APIRouter(tags=["jobs"])
 
 
@@ -47,8 +46,7 @@ def list_jobs(
         raise HTTPException(
             status_code=400,
             detail=(
-                "employment_type must be one of: "
-                f"{', '.join(schemas.JOB_EMPLOYMENT_TYPE_VALUES)}"
+                f"employment_type must be one of: {', '.join(schemas.JOB_EMPLOYMENT_TYPE_VALUES)}"
             ),
         )
 
@@ -130,7 +128,9 @@ def apply_to_job(
     )
     found_ids = {document.id for document in documents}
     if found_ids != set(payload.document_ids):
-        raise HTTPException(status_code=400, detail="You can only attach your own existing documents")
+        raise HTTPException(
+            status_code=400, detail="You can only attach your own existing documents"
+        )
 
     job_application = models.JobApplication(
         job_posting_id=job.id,
@@ -166,10 +166,14 @@ def apply_to_job(
         db.query(models.JobApplication)
         .options(
             joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document),
+            joinedload(models.JobApplication.attached_documents).joinedload(
+                models.JobApplicationDocument.document
+            ),
             joinedload(models.JobApplication.status_history),
         )
         .filter(models.JobApplication.id == job_application.id)
         .first()
     )
+    if created is None:
+        raise HTTPException(status_code=404, detail="Job application not found")
     return serialize_job_application_detail(created)

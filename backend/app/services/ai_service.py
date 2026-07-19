@@ -4,7 +4,6 @@ import re
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-
 logger = logging.getLogger(__name__)
 
 SKILL_DICTIONARY = [
@@ -62,9 +61,7 @@ def calculate_text_similarity(cv_text: str, job_description: str) -> float:
     if not cv_text.strip() or not job_description.strip():
         return 0.0
     try:
-        vectors = TfidfVectorizer(stop_words="english").fit_transform(
-            [cv_text, job_description]
-        )
+        vectors = TfidfVectorizer(stop_words="english").fit_transform([cv_text, job_description])
         return float(cosine_similarity(vectors[0:1], vectors[1:2])[0][0])
     except ValueError:
         logger.exception("Unable to calculate TF-IDF similarity")
@@ -107,9 +104,7 @@ def build_cover_letter(
         else "My academic projects and internship preparation align with the role requirements."
     )
     growth_sentence = (
-        "I am also actively strengthening my experience with "
-        + ", ".join(missing_skills[:3])
-        + "."
+        "I am also actively strengthening my experience with " + ", ".join(missing_skills[:3]) + "."
         if missing_skills
         else "I am excited to contribute quickly and keep learning from your engineering team."
     )
@@ -146,9 +141,7 @@ def analyze_match(
         "match_score": final_score,
         "matched_skills": matched_skills,
         "missing_skills": missing_skills,
-        "suggested_improvements": build_suggested_improvements(
-            missing_skills, matched_skills
-        ),
+        "suggested_improvements": build_suggested_improvements(missing_skills, matched_skills),
         "cover_letter": build_cover_letter(
             company_name, position_title, matched_skills, missing_skills
         ),
@@ -161,14 +154,18 @@ def generate_interview_questions(
     count: int = 5,
 ) -> list[dict[str, str]]:
     job_skills = extract_skills(job_description)
-    focus_skills = (missing_skills or []) + [skill for skill in job_skills if skill not in (missing_skills or [])]
+    focus_skills = (missing_skills or []) + [
+        skill for skill in job_skills if skill not in (missing_skills or [])
+    ]
     questions: list[dict[str, str]] = []
 
     for skill in focus_skills[:count]:
         questions.append(
             {
                 "question": f"How have you used {skill} in a project or coursework setting?",
-                "answer_hint": "Use a short STAR answer and mention the problem, your action, and the result.",
+                "answer_hint": (
+                    "Use a short STAR answer and mention the problem, your action, and the result."
+                ),
             }
         )
 
@@ -179,11 +176,15 @@ def generate_interview_questions(
         },
         {
             "question": "How do you approach learning an unfamiliar technology?",
-            "answer_hint": "Mention documentation, small experiments, feedback, and applying it in a project.",
+            "answer_hint": (
+                "Mention documentation, small experiments, feedback, and applying it in a project."
+            ),
         },
         {
             "question": "Describe a time you debugged a difficult issue.",
-            "answer_hint": "Focus on evidence gathering, narrowing the cause, and validating the fix.",
+            "answer_hint": (
+                "Focus on evidence gathering, narrowing the cause, and validating the fix."
+            ),
         },
     ]
 

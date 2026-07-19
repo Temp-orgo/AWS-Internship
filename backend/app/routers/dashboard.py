@@ -5,7 +5,6 @@ from app.db import models, schemas
 from app.db.database import get_db
 from app.dependencies import require_role
 
-
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
@@ -22,12 +21,12 @@ def dashboard_stats(
     )
     status_counts = {status: 0 for status in schemas.APPLICATION_STATUS_VALUES}
     for application in applications:
-        status_counts[application.application_status] = status_counts.get(application.application_status, 0) + 1
+        status_counts[application.application_status] = (
+            status_counts.get(application.application_status, 0) + 1
+        )
 
     document_count = (
-        db.query(models.Document)
-        .filter(models.Document.user_id == current_user.id)
-        .count()
+        db.query(models.Document).filter(models.Document.user_id == current_user.id).count()
     )
 
     application_ids = [application.id for application in applications]
