@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import socket
 import sys
 import time
+from http.client import HTTPException, RemoteDisconnected
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -18,8 +20,15 @@ def request_url(url: str, timeout: float) -> tuple[int | None, str]:
         return exc.code, body
     except URLError as exc:
         return None, str(exc.reason)
-    except TimeoutError:
-        return None, "request timed out"
+    except (
+        ConnectionError,
+        HTTPException,
+        OSError,
+        RemoteDisconnected,
+        socket.timeout,
+        TimeoutError,
+    ) as exc:
+        return None, f"{type(exc).__name__}: {exc}"
 
 
 def wait_for_url(
