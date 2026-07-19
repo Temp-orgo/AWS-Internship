@@ -1,0 +1,20 @@
+[allowlist]
+paths = [
+  '''^\.agents/''',
+  '''^\.codex/''',
+  '''^\.git/''',
+  '''^\.pytest_cache/''',
+  '''^\.test_uploads/''',
+  '''^backend/backend/''',
+  '''^backend/uploads/''',
+  '''^chat-service/coverage/''',
+  '''^chat-service/dist/''',
+  '''^chat-service/logs/''',
+  '''^chat-service/node_modules/''',
+  '''^frontend/dist/''',
+  '''^frontend/logs/''',
+  '''^frontend/node_modules/''',
+  '''^ai_.*\.pdf''',
+  '''^infra/INFRANSTRUCTURE\.png''',
+  '''repomix-output\.xml''',
+]
