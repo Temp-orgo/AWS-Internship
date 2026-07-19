@@ -27,7 +27,7 @@ export function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  
+
   if (isAuthenticated) {
     const dashboardPath = user?.role === "hr" ? "/hr/dashboard" : "/candidate/dashboard";
     return <Navigate to={dashboardPath} replace />;

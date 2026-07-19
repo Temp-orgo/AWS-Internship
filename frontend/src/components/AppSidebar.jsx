@@ -66,7 +66,7 @@ function SidebarNavigation({ navItems, isCollapsed }) {
           ))}
         </nav>
       </div>
-      
+
       <div className="app-sidebar__nav-section">
         <div className="app-sidebar__nav-label">Communication</div>
         <nav className="app-nav" aria-label="Communication">
@@ -93,8 +93,8 @@ function SidebarSearch() {
     <form className="app-sidebar__search" onSubmit={handleSubmit} role="search">
       <div className="app-sidebar__search-input-wrapper">
         <Search className="h-4 w-4 app-sidebar__search-icon" />
-        <input 
-          type="text" 
+        <input
+          type="text"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search workspace"
@@ -124,7 +124,7 @@ function SidebarHeader({ appLabel, isCollapsed }) {
 
 function SidebarAccount({ user, isCollapsed }) {
   if (!user) return null;
-  
+
   return (
     <div className={`app-sidebar__account ${isCollapsed ? "is-compact" : ""}`}>
       <div className="account-avatar" aria-hidden="true">
@@ -148,14 +148,14 @@ export function AppSidebar({ user, navItems, appLabel, logout }) {
   }
 
   return (
-    <aside 
+    <aside
       className={`app-sidebar hidden lg:flex ${isCollapsed ? "is-collapsed" : ""}`}
       onMouseEnter={() => setIsCollapsed(false)}
       onMouseLeave={() => setIsCollapsed(true)}
     >
-      <SidebarHeader 
-        appLabel={appLabel} 
-        isCollapsed={isCollapsed} 
+      <SidebarHeader
+        appLabel={appLabel}
+        isCollapsed={isCollapsed}
       />
 
       <SidebarSearch />
@@ -169,9 +169,9 @@ export function AppSidebar({ user, navItems, appLabel, logout }) {
           <SidebarNavItem item={{ to: "/help", label: "Help", icon: CircleHelp }} isCollapsed={isCollapsed} />
           <SidebarNavItem item={{ to: "/settings", label: "Settings", icon: Settings }} isCollapsed={isCollapsed} />
         </nav>
-        
+
         <SidebarAccount user={user} isCollapsed={isCollapsed} />
-        
+
         {isCollapsed ? (
           <TooltipTrigger delay={0} closeDelay={0}>
             <button

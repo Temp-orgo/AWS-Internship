@@ -209,7 +209,7 @@ function PublicHeader() {
         </span>
         <span>Internship Tracker</span>
       </Link>
-      
+
       <div className="homepage-header__actions">
         <Link to="/login" className="homepage-link-button">
           Sign in
