@@ -3,11 +3,18 @@ import { messagesRepo, usersRepo } from "../repositories/chatRepository.js";
 import { io, userSocketMap } from "../server.js";
 
 function userDisplayName(user) {
-  return user?.displayName || user?.username || user?.email?.split("@")[0] || "chat-user";
+  return (
+    user?.displayName ||
+    user?.username ||
+    user?.email?.split("@")[0] ||
+    "chat-user"
+  );
 }
 
 function userIdentityKey(user) {
-  return String(user?.appUserId || user?.email || userDisplayName(user) || user?._id)
+  return String(
+    user?.appUserId || user?.email || userDisplayName(user) || user?._id,
+  )
     .normalize("NFC")
     .toLowerCase();
 }
@@ -39,15 +46,22 @@ export const getAllUsers = async (req, res) => {
     const users = dedupeUsers(await usersRepo.listExcept(req.user._id));
     const unSeenMessages = {};
 
-    await Promise.all(users.map(async (user) => {
-      const count = await messagesRepo.countUnreadFromSender(user._id, req.user._id);
-      if (count > 0) unSeenMessages[user._id] = count;
-    }));
+    await Promise.all(
+      users.map(async (user) => {
+        const count = await messagesRepo.countUnreadFromSender(
+          user._id,
+          req.user._id,
+        );
+        if (count > 0) unSeenMessages[user._id] = count;
+      }),
+    );
 
     res.status(200).json({ success: true, users, unSeenMessages });
   } catch (error) {
     console.error("Error fetching users:", error);
-    res.status(500).json({ success: false, message: "Server error fetching users" });
+    res
+      .status(500)
+      .json({ success: false, message: "Server error fetching users" });
   }
 };
 
@@ -62,7 +76,9 @@ export const getUserById = async (req, res) => {
     res.status(200).json({ success: true, messages });
   } catch (error) {
     console.error("Error fetching user by ID:", error);
-    res.status(500).json({ success: false, message: "Server error fetching user" });
+    res
+      .status(500)
+      .json({ success: false, message: "Server error fetching user" });
   }
 };
 
@@ -72,7 +88,10 @@ export const markMessagesAsSeen = async (req, res) => {
     res.status(200).json({ success: true, message: "Messages marked as seen" });
   } catch (error) {
     console.error("Error marking messages as seen:", error);
-    res.status(500).json({ success: false, message: "Server error marking messages as seen" });
+    res.status(500).json({
+      success: false,
+      message: "Server error marking messages as seen",
+    });
   }
 };
 
@@ -83,13 +102,20 @@ export const sendMessage = async (req, res) => {
     const senderId = req.user._id;
 
     if (!text && !image) {
-      return res.status(400).json({ success: false, message: "Message must have text or image" });
+      return res
+        .status(400)
+        .json({ success: false, message: "Message must have text or image" });
     }
 
     let imageUrl;
-    if (image && process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+    if (
+      image &&
+      process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
+    ) {
       const uploadResponse = await cloudinary.uploader.upload(image, {
-        folder: "chat-app/messages"
+        folder: "chat-app/messages",
       });
       imageUrl = uploadResponse.secure_url;
     } else if (image) {
@@ -100,23 +126,33 @@ export const sendMessage = async (req, res) => {
       sender: senderId,
       receiver: receiverId,
       text,
-      image: imageUrl
+      image: imageUrl,
     });
 
     const receiver = await usersRepo.getById(receiverId);
-    const receiverAliases = [receiverId, receiver?.appUserId, receiver?.email].filter(Boolean).map(String);
-    const receiverSocketId = receiverAliases.map((alias) => userSocketMap[alias]).find(Boolean);
+    const receiverAliases = [receiverId, receiver?.appUserId, receiver?.email]
+      .filter(Boolean)
+      .map(String);
+    const receiverSocketId = receiverAliases
+      .map((alias) => userSocketMap[alias])
+      .find(Boolean);
     if (receiverSocketId) {
       io.to(receiverSocketId).emit("newMessage", newMessage);
-      console.log(`Direct message ${newMessage._id} emitted to ${receiverAliases.join(", ")}`);
+      console.log(
+        `Direct message ${newMessage._id} emitted to ${receiverAliases.join(", ")}`,
+      );
     } else {
-      console.log(`Direct message ${newMessage._id} stored; receiver offline aliases=${receiverAliases.join(", ")}`);
+      console.log(
+        `Direct message ${newMessage._id} stored; receiver offline aliases=${receiverAliases.join(", ")}`,
+      );
     }
 
     res.status(201).json({ success: true, message: newMessage });
   } catch (error) {
     console.error("Error sending message:", error);
-    res.status(500).json({ success: false, message: "Server error sending message" });
+    res
+      .status(500)
+      .json({ success: false, message: "Server error sending message" });
   }
 };
 
@@ -127,11 +163,16 @@ export const deleteMessage = async (req, res) => {
     const message = await messagesRepo.getById(messageId);
 
     if (!message) {
-      return res.status(404).json({ success: false, message: "Message not found" });
+      return res
+        .status(404)
+        .json({ success: false, message: "Message not found" });
     }
 
     if (message.sender !== userId) {
-      return res.status(403).json({ success: false, message: "You can only delete your own messages" });
+      return res.status(403).json({
+        success: false,
+        message: "You can only delete your own messages",
+      });
     }
 
     await messagesRepo.delete(messageId);
@@ -141,10 +182,14 @@ export const deleteMessage = async (req, res) => {
       io.to(receiverSocketId).emit("messageDeleted", messageId);
     }
 
-    res.status(200).json({ success: true, message: "Message deleted successfully" });
+    res
+      .status(200)
+      .json({ success: true, message: "Message deleted successfully" });
   } catch (error) {
     console.error("Error deleting message:", error);
-    res.status(500).json({ success: false, message: "Server error deleting message" });
+    res
+      .status(500)
+      .json({ success: false, message: "Server error deleting message" });
   }
 };
 
@@ -157,27 +202,29 @@ export const editMessage = async (req, res) => {
     if (!text || !text.trim()) {
       return res.status(400).json({
         success: false,
-        message: "Message text is required"
+        message: "Message text is required",
       });
     }
 
     const message = await messagesRepo.getById(messageId);
 
     if (!message) {
-      return res.status(404).json({ success: false, message: "Message not found" });
+      return res
+        .status(404)
+        .json({ success: false, message: "Message not found" });
     }
 
     if (message.sender !== userId) {
       return res.status(403).json({
         success: false,
-        message: "You can only edit your own messages"
+        message: "You can only edit your own messages",
       });
     }
 
     const responseMessage = await messagesRepo.update(messageId, {
       text,
       edited: true,
-      editedAt: new Date().toISOString()
+      editedAt: new Date().toISOString(),
     });
 
     const receiverSocketId = userSocketMap[message.receiver];
@@ -188,6 +235,8 @@ export const editMessage = async (req, res) => {
     res.status(200).json({ success: true, message: responseMessage });
   } catch (error) {
     console.error("Error editing message:", error);
-    res.status(500).json({ success: false, message: "Server error editing message" });
+    res
+      .status(500)
+      .json({ success: false, message: "Server error editing message" });
   }
 };

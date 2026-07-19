@@ -9,7 +9,7 @@ import {
   deleteGroupMessage,
   editGroupMessage,
   updateGroup,
-  deleteGroup
+  deleteGroup,
 } from "../controller/groupController.js";
 import { ProtectedRoute as protectedRoute } from "../middleware/auth.js";
 
@@ -22,7 +22,11 @@ groupRouter.delete("/:groupId", protectedRoute, deleteGroup);
 groupRouter.get("/:groupId/messages", protectedRoute, getGroupMessages);
 groupRouter.post("/:groupId/send", protectedRoute, sendGroupMessage);
 groupRouter.post("/:groupId/add-member", protectedRoute, addMember);
-groupRouter.delete("/:groupId/remove-member/:userId", protectedRoute, removeMember);
+groupRouter.delete(
+  "/:groupId/remove-member/:userId",
+  protectedRoute,
+  removeMember,
+);
 groupRouter.put("/message/:messageId", protectedRoute, editGroupMessage);
 groupRouter.delete("/message/:messageId", protectedRoute, deleteGroupMessage);
 

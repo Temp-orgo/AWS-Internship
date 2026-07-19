@@ -4,12 +4,17 @@ import "./lib/env.js";
 import cors from "cors";
 import http from "http";
 import { connectDB } from "./lib/db.js";
-import { closeRedisAdapter, connectRedisAdapter, getRedisStatus } from "./lib/redis.js";
+import {
+  closeRedisAdapter,
+  connectRedisAdapter,
+  getRedisStatus,
+} from "./lib/redis.js";
+import { parseCorsOrigins } from "./lib/cors.js";
 import {
   groupsRepo,
   messagesRepo,
   populateMessageSender,
-  usersRepo
+  usersRepo,
 } from "./repositories/chatRepository.js";
 
 import userRouter from "./routes/userRoutes.js";
@@ -31,7 +36,10 @@ import {
 import { Server } from "socket.io";
 const app = express();
 const server = http.createServer(app);
-const chatCorsOrigin = process.env.CHAT_CORS_ORIGIN || "http://localhost:5173";
+
+const chatCorsOrigins = parseCorsOrigins(
+  process.env.CHAT_CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173",
+);
 const dependencyState = {
   dynamodb: false,
 };
@@ -44,18 +52,15 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.get(
-  "/metrics",
-  renderMetrics,
-);
+app.get("/metrics", renderMetrics);
 
 // Socket.io setup
 export const io = new Server(server, {
   cors: {
-    origin: chatCorsOrigin,
+    origin: chatCorsOrigins,
     // methods: ["GET", "POST"],
   },
-}); 
+});
 
 // Store online users by every stable alias we know about:
 // chat DynamoDB _id, upstream app user id, and email.
@@ -64,10 +69,14 @@ const socketAliasMap = new Map(); // {socketId: string[]}
 
 function getSocketAliases(socket) {
   const { userId, chatUserId, appUserId, email } = socket.handshake.query || {};
-  return [...new Set([userId, chatUserId, appUserId, email]
-    .flat()
-    .filter(Boolean)
-    .map((value) => String(value)))];
+  return [
+    ...new Set(
+      [userId, chatUserId, appUserId, email]
+        .flat()
+        .filter(Boolean)
+        .map((value) => String(value)),
+    ),
+  ];
 }
 
 function includesId(list, id) {
@@ -108,10 +117,12 @@ async function sendTextMessage({ conversationId, senderId, content }) {
       sender: senderId,
       group: conversation.group._id,
       text,
-      seenBy: [senderId]
+      seenBy: [senderId],
     });
     const populatedMessage = await populateMessageSender(message);
-    await groupsRepo.update(conversation.group._id, { lastMessage: message._id });
+    await groupsRepo.update(conversation.group._id, {
+      lastMessage: message._id,
+    });
     return {
       ...populatedMessage,
       messageId: populatedMessage._id,
@@ -122,7 +133,7 @@ async function sendTextMessage({ conversationId, senderId, content }) {
   const message = await messagesRepo.create({
     sender: senderId,
     receiver: conversation.receiver._id,
-    text
+    text,
   });
 
   return {
@@ -143,8 +154,10 @@ io.on("connection", (socket) => {
     activeSocketConnections.inc();
   }
 
-  console.log(`User connected: ${aliases.join(", ") || "anonymous"}, Socket ID: ${socket.id}`);
-  if(aliases.length){
+  console.log(
+    `User connected: ${aliases.join(", ") || "anonymous"}, Socket ID: ${socket.id}`,
+  );
+  if (aliases.length) {
     socketAliasMap.set(socket.id, aliases);
     aliases.forEach((alias) => {
       userSocketMap[alias] = socket.id;
@@ -163,18 +176,14 @@ io.on("connection", (socket) => {
       await getConversationForUser(conversationId, currentUserId);
       socket.join(conversationRoom(conversationId));
 
-      conversationJoinsTotal
-        .labels("success")
-        .inc();
+      conversationJoinsTotal.labels("success").inc();
 
       acknowledge?.({
         ok: true,
         conversationId,
       });
     } catch (error) {
-      conversationJoinsTotal
-        .labels("failed")
-        .inc();
+      conversationJoinsTotal.labels("failed").inc();
 
       console.warn({
         event: "conversation_join_failed",
@@ -193,83 +202,63 @@ io.on("connection", (socket) => {
     }
   });
 
-  socket.on(
-    "message:send",
-    async (payload = {}, acknowledge) => {
-      const stopTimer =
-        messageProcessingSeconds.startTimer();
+  socket.on("message:send", async (payload = {}, acknowledge) => {
+    const stopTimer = messageProcessingSeconds.startTimer();
 
-      try {
-        const message =
-          await sendTextMessage({
-            conversationId:
-              payload.conversationId,
+    try {
+      const message = await sendTextMessage({
+        conversationId: payload.conversationId,
 
-            senderId:
-              currentUserId,
+        senderId: currentUserId,
 
-            content:
-              payload.content,
-          });
+        content: payload.content,
+      });
 
-        io.to(
-          conversationRoom(
-            message.conversationId,
-          ),
-        ).emit(
-          "message:new",
-          message,
-        );
+      io.to(conversationRoom(message.conversationId)).emit(
+        "message:new",
+        message,
+      );
 
-        messagesTotal
-          .labels("success")
-          .inc();
+      messagesTotal.labels("success").inc();
 
-        stopTimer({
-          status: "success",
-        });
+      stopTimer({
+        status: "success",
+      });
 
-        console.info({
-          event: "message_sent",
-          messageId: message.messageId,
-          conversationId:
-            message.conversationId,
-          senderId: currentUserId,
-        });
+      console.info({
+        event: "message_sent",
+        messageId: message.messageId,
+        conversationId: message.conversationId,
+        senderId: currentUserId,
+      });
 
-        acknowledge?.({
-          ok: true,
-          message,
-        });
+      acknowledge?.({
+        ok: true,
+        message,
+      });
+    } catch (error) {
+      messagesTotal.labels("failed").inc();
 
-      } catch (error) {
-        messagesTotal
-          .labels("failed")
-          .inc();
+      stopTimer({
+        status: "failed",
+      });
 
-        stopTimer({
-          status: "failed",
-        });
+      console.warn({
+        event: "message_send_failed",
+        conversationId: payload.conversationId,
+        userId: currentUserId,
+        error: error.message,
+      });
 
-        console.warn({
-          event: "message_send_failed",
-          conversationId:
-            payload.conversationId,
-          userId: currentUserId,
-          error: error.message,
-        });
-
-        acknowledge?.({
-          ok: false,
-          error: {
-            code: error.message,
-            message:
-              "Unable to send message",
-          },
-        });
-      }
-    },
-  );
+      acknowledge?.({
+        ok: false,
+        error: {
+          code: error.message,
+          message: "Unable to send message",
+        },
+      });
+    }
+  });
 
   socket.on("disconnect", (reason) => {
     if (isAuthenticatedSocket) {
@@ -285,7 +274,7 @@ io.on("connection", (socket) => {
       reason,
     });
     registeredAliases.forEach((alias) => {
-      if(userSocketMap[alias] === socket.id){
+      if (userSocketMap[alias] === socket.id) {
         delete userSocketMap[alias];
       }
     });
@@ -294,12 +283,12 @@ io.on("connection", (socket) => {
   });
 });
 // Middleware
-app.use(express.json(
-  {
-    limit: '4mb'
-  }
-));
-app.use(cors({ origin: chatCorsOrigin }));
+app.use(
+  express.json({
+    limit: "4mb",
+  }),
+);
+app.use(cors({ origin: chatCorsOrigins }));
 
 app.use("/api/status", (req, res) => {
   res.json({ status: "Server is running" });
@@ -327,12 +316,9 @@ app.get("/health/ready", (_req, res) => {
     status: ready ? "ready" : "not_ready",
 
     dependencies: {
-      redis:
-        redisStatus.publisherReady &&
-        redisStatus.subscriberReady,
+      redis: redisStatus.publisherReady && redisStatus.subscriberReady,
 
-      dynamodb:
-        dependencyState.dynamodb,
+      dynamodb: dependencyState.dynamodb,
     },
   });
 });
@@ -343,26 +329,18 @@ async function startServer() {
   try {
     await connectDB();
     dependencyState.dynamodb = true;
-    dependencyUp
-      .labels("dynamodb")
-      .set(1);
+    dependencyUp.labels("dynamodb").set(1);
 
     const redisConnected = await connectRedisAdapter(io);
-    dependencyUp
-      .labels("redis")
-      .set(redisConnected ? 1 : 0);
+    dependencyUp.labels("redis").set(redisConnected ? 1 : 0);
 
     server.listen(PORT, () => {
       console.log(`Server is running on port ${PORT}`);
     });
   } catch (error) {
-    dependencyUp
-      .labels("redis")
-      .set(0);
+    dependencyUp.labels("redis").set(0);
 
-    dependencyUp
-      .labels("dynamodb")
-      .set(0);
+    dependencyUp.labels("dynamodb").set(0);
 
     console.error("Chat service startup failed:", error?.message || error);
     process.exit(1);

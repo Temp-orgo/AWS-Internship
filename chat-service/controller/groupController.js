@@ -2,10 +2,8 @@ import {
   groupsRepo,
   messagesRepo,
   populateGroup,
-  populateMembers,
   populateMessageSender,
   populateUser,
-  usersRepo
 } from "../repositories/chatRepository.js";
 import { io, userSocketMap } from "../server.js";
 
@@ -28,7 +26,7 @@ export const createGroup = async (req, res) => {
     if (!name || !memberIds || memberIds.length === 0) {
       return res.status(400).json({
         success: false,
-        message: "Group name and members are required"
+        message: "Group name and members are required",
       });
     }
 
@@ -39,7 +37,7 @@ export const createGroup = async (req, res) => {
       avatar: avatar || "",
       creator,
       members: uniqueMembers,
-      admins: [creator]
+      admins: [creator],
     });
     const populatedGroup = await populateGroup(newGroup);
 
@@ -48,13 +46,13 @@ export const createGroup = async (req, res) => {
     res.status(201).json({
       success: true,
       group: populatedGroup,
-      message: "Group created successfully"
+      message: "Group created successfully",
     });
   } catch (error) {
     console.error("Error creating group:", error);
     res.status(500).json({
       success: false,
-      message: "Server error creating group"
+      message: "Server error creating group",
     });
   }
 };
@@ -68,7 +66,7 @@ export const getGroups = async (req, res) => {
     console.error("Error fetching groups:", error);
     res.status(500).json({
       success: false,
-      message: "Server error fetching groups"
+      message: "Server error fetching groups",
     });
   }
 };
@@ -83,14 +81,14 @@ export const updateGroup = async (req, res) => {
     if (!group) {
       return res.status(404).json({
         success: false,
-        message: "Group not found"
+        message: "Group not found",
       });
     }
 
     if (!includesId(group.admins, userId)) {
       return res.status(403).json({
         success: false,
-        message: "Only admins can update group information"
+        message: "Only admins can update group information",
       });
     }
 
@@ -107,13 +105,13 @@ export const updateGroup = async (req, res) => {
     res.status(200).json({
       success: true,
       group: populatedGroup,
-      message: "Group updated successfully"
+      message: "Group updated successfully",
     });
   } catch (error) {
     console.error("Error updating group:", error);
     res.status(500).json({
       success: false,
-      message: "Server error updating group"
+      message: "Server error updating group",
     });
   }
 };
@@ -127,14 +125,14 @@ export const deleteGroup = async (req, res) => {
     if (!group) {
       return res.status(404).json({
         success: false,
-        message: "Group not found"
+        message: "Group not found",
       });
     }
 
     if (group.creator !== userId) {
       return res.status(403).json({
         success: false,
-        message: "Only the group creator can delete this group"
+        message: "Only the group creator can delete this group",
       });
     }
 
@@ -144,13 +142,13 @@ export const deleteGroup = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: "Group deleted successfully"
+      message: "Group deleted successfully",
     });
   } catch (error) {
     console.error("Error deleting group:", error);
     res.status(500).json({
       success: false,
-      message: "Server error deleting group"
+      message: "Server error deleting group",
     });
   }
 };
@@ -164,19 +162,21 @@ export const getGroupMessages = async (req, res) => {
     if (!group) {
       return res.status(404).json({
         success: false,
-        message: "Group not found"
+        message: "Group not found",
       });
     }
 
     if (!includesId(group.members, userId)) {
       return res.status(403).json({
         success: false,
-        message: "You are not a member of this group"
+        message: "You are not a member of this group",
       });
     }
 
     const messages = await messagesRepo.listGroup(groupId);
-    const populatedMessages = await Promise.all(messages.map(populateMessageSender));
+    const populatedMessages = await Promise.all(
+      messages.map(populateMessageSender),
+    );
     await messagesRepo.markGroupSeen(groupId, userId);
 
     res.status(200).json({ success: true, messages: populatedMessages });
@@ -184,7 +184,7 @@ export const getGroupMessages = async (req, res) => {
     console.error("Error fetching group messages:", error);
     res.status(500).json({
       success: false,
-      message: "Server error fetching messages"
+      message: "Server error fetching messages",
     });
   }
 };
@@ -198,7 +198,7 @@ export const sendGroupMessage = async (req, res) => {
     if (!text && !image) {
       return res.status(400).json({
         success: false,
-        message: "Message must have text or image"
+        message: "Message must have text or image",
       });
     }
 
@@ -206,14 +206,14 @@ export const sendGroupMessage = async (req, res) => {
     if (!group) {
       return res.status(404).json({
         success: false,
-        message: "Group not found"
+        message: "Group not found",
       });
     }
 
     if (!includesId(group.members, senderId)) {
       return res.status(403).json({
         success: false,
-        message: "You are not a member of this group"
+        message: "You are not a member of this group",
       });
     }
 
@@ -222,7 +222,7 @@ export const sendGroupMessage = async (req, res) => {
       group: groupId,
       text,
       image,
-      seenBy: [senderId]
+      seenBy: [senderId],
     });
     const populatedMessage = await populateMessageSender(newMessage);
 
@@ -233,20 +233,20 @@ export const sendGroupMessage = async (req, res) => {
       if (socketId) {
         io.to(socketId).emit("newGroupMessage", {
           groupId,
-          message: populatedMessage
+          message: populatedMessage,
         });
       }
     });
 
     res.status(201).json({
       success: true,
-      message: populatedMessage
+      message: populatedMessage,
     });
   } catch (error) {
     console.error("Error sending group message:", error);
     res.status(500).json({
       success: false,
-      message: "Server error sending message"
+      message: "Server error sending message",
     });
   }
 };
@@ -261,26 +261,26 @@ export const addMember = async (req, res) => {
     if (!group) {
       return res.status(404).json({
         success: false,
-        message: "Group not found"
+        message: "Group not found",
       });
     }
 
     if (!includesId(group.admins, currentUserId)) {
       return res.status(403).json({
         success: false,
-        message: "Only admins can add members"
+        message: "Only admins can add members",
       });
     }
 
     if (includesId(group.members, newMemberId)) {
       return res.status(400).json({
         success: false,
-        message: "User is already a member"
+        message: "User is already a member",
       });
     }
 
     const updatedGroup = await groupsRepo.update(groupId, {
-      members: [...group.members, String(newMemberId)]
+      members: [...group.members, String(newMemberId)],
     });
     const populatedGroup = await populateGroup(updatedGroup);
     const newMember = await populateUser(newMemberId);
@@ -293,13 +293,13 @@ export const addMember = async (req, res) => {
     res.status(200).json({
       success: true,
       group: populatedGroup,
-      message: "Member added successfully"
+      message: "Member added successfully",
     });
   } catch (error) {
     console.error("Error adding member:", error);
     res.status(500).json({
       success: false,
-      message: "Server error adding member"
+      message: "Server error adding member",
     });
   }
 };
@@ -313,7 +313,7 @@ export const removeMember = async (req, res) => {
     if (!group) {
       return res.status(404).json({
         success: false,
-        message: "Group not found"
+        message: "Group not found",
       });
     }
 
@@ -323,38 +323,47 @@ export const removeMember = async (req, res) => {
     if (!isAdmin && !isSelf) {
       return res.status(403).json({
         success: false,
-        message: "Only admins can remove members"
+        message: "Only admins can remove members",
       });
     }
 
     if (memberToRemove === group.creator) {
       return res.status(400).json({
         success: false,
-        message: "Cannot remove group creator"
+        message: "Cannot remove group creator",
       });
     }
 
-    const updatedMembers = group.members.filter((id) => String(id) !== String(memberToRemove));
-    const updatedAdmins = group.admins.filter((id) => String(id) !== String(memberToRemove));
+    const updatedMembers = group.members.filter(
+      (id) => String(id) !== String(memberToRemove),
+    );
+    const updatedAdmins = group.admins.filter(
+      (id) => String(id) !== String(memberToRemove),
+    );
     await groupsRepo.update(groupId, {
       members: updatedMembers,
-      admins: updatedAdmins
+      admins: updatedAdmins,
     });
 
     const socketId = userSocketMap[String(memberToRemove)];
     if (socketId) io.to(socketId).emit("removedFromGroup", { groupId });
 
-    emitToMembers(updatedMembers, "memberRemoved", { groupId, removedMemberId: memberToRemove });
+    emitToMembers(updatedMembers, "memberRemoved", {
+      groupId,
+      removedMemberId: memberToRemove,
+    });
 
     res.status(200).json({
       success: true,
-      message: isSelf ? "Left group successfully" : "Member removed successfully"
+      message: isSelf
+        ? "Left group successfully"
+        : "Member removed successfully",
     });
   } catch (error) {
     console.error("Error removing member:", error);
     res.status(500).json({
       success: false,
-      message: "Server error removing member"
+      message: "Server error removing member",
     });
   }
 };
@@ -368,7 +377,7 @@ export const deleteGroupMessage = async (req, res) => {
     if (!message || !message.group) {
       return res.status(404).json({
         success: false,
-        message: "Message not found"
+        message: "Message not found",
       });
     }
 
@@ -379,25 +388,25 @@ export const deleteGroupMessage = async (req, res) => {
     if (!isAdmin && !isSender) {
       return res.status(403).json({
         success: false,
-        message: "You can only delete your own messages or be an admin"
+        message: "You can only delete your own messages or be an admin",
       });
     }
 
     await messagesRepo.delete(messageId);
     emitToMembers(group.members, "groupMessageDeleted", {
       groupId: group._id,
-      messageId
+      messageId,
     });
 
     res.status(200).json({
       success: true,
-      message: "Message deleted successfully"
+      message: "Message deleted successfully",
     });
   } catch (error) {
     console.error("Error deleting group message:", error);
     res.status(500).json({
       success: false,
-      message: "Server error deleting message"
+      message: "Server error deleting message",
     });
   }
 };
@@ -411,7 +420,7 @@ export const editGroupMessage = async (req, res) => {
     if (!text || !text.trim()) {
       return res.status(400).json({
         success: false,
-        message: "Message text is required"
+        message: "Message text is required",
       });
     }
 
@@ -419,39 +428,39 @@ export const editGroupMessage = async (req, res) => {
     if (!message || !message.group) {
       return res.status(404).json({
         success: false,
-        message: "Message not found"
+        message: "Message not found",
       });
     }
 
     if (message.sender !== userId) {
       return res.status(403).json({
         success: false,
-        message: "You can only edit your own messages"
+        message: "You can only edit your own messages",
       });
     }
 
     const updatedMessage = await messagesRepo.update(messageId, {
       text,
       edited: true,
-      editedAt: new Date().toISOString()
+      editedAt: new Date().toISOString(),
     });
     const populatedMessage = await populateMessageSender(updatedMessage);
     const group = await groupsRepo.getById(message.group);
 
     emitToMembers(group.members, "groupMessageEdited", {
       groupId: group._id,
-      message: populatedMessage
+      message: populatedMessage,
     });
 
     res.status(200).json({
       success: true,
-      message: populatedMessage
+      message: populatedMessage,
     });
   } catch (error) {
     console.error("Error editing group message:", error);
     res.status(500).json({
       success: false,
-      message: "Server error editing message"
+      message: "Server error editing message",
     });
   }
 };

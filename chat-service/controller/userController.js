@@ -17,7 +17,7 @@ function publicUserData(user) {
     email: user.email,
     profilePicture: user.profilePicture,
     bio: user.bio,
-    createdAt: user.createdAt
+    createdAt: user.createdAt,
   };
 }
 
@@ -30,22 +30,30 @@ export const signup = async (req, res) => {
     }
 
     if (password.length < 6) {
-      return res.status(400).json({ message: "Password must be at least 6 characters long" });
+      return res
+        .status(400)
+        .json({ message: "Password must be at least 6 characters long" });
     }
     if (!/\S+@\S+\.\S+/.test(email)) {
       return res.status(400).json({ message: "Invalid email format" });
     }
     if (username.length < 3) {
-      return res.status(400).json({ message: "Username must be at least 3 characters long" });
+      return res
+        .status(400)
+        .json({ message: "Username must be at least 3 characters long" });
     }
 
     if (bio && bio.length > 150) {
-      return res.status(400).json({ message: "Bio cannot exceed 150 characters" });
+      return res
+        .status(400)
+        .json({ message: "Bio cannot exceed 150 characters" });
     }
 
     const existingUser = await usersRepo.findByEmailOrUsername(email, username);
     if (existingUser) {
-      return res.status(409).json({ message: "Username or email already in use" });
+      return res
+        .status(409)
+        .json({ message: "Username or email already in use" });
     }
 
     const salt = await bcrypt.genSalt(10);
@@ -56,10 +64,13 @@ export const signup = async (req, res) => {
       email,
       password: hashedPassword,
       profilePicture,
-      bio: bio || ""
+      bio: bio || "",
     });
 
-    const token = jwt.sign({ id: newUser._id, username: newUser.username, email: newUser.email }, getJwtSecret());
+    const token = jwt.sign(
+      { id: newUser._id, username: newUser.username, email: newUser.email },
+      getJwtSecret(),
+    );
     const newUserData = publicUserData(newUser);
 
     Object.values(userSocketMap).forEach((socketId) => {
@@ -70,13 +81,13 @@ export const signup = async (req, res) => {
       success: true,
       userData: newUserData,
       token,
-      message: "User registered successfully"
+      message: "User registered successfully",
     });
   } catch (error) {
     console.error("Error during user signup:", error);
     res.status(500).json({
       success: false,
-      message: "Server error during signup"
+      message: "Server error during signup",
     });
   }
 };
@@ -85,7 +96,9 @@ export const login = async (req, res) => {
   const { email, password } = req.body;
   try {
     if (!email || !password) {
-      return res.status(400).json({ message: "Email and password are required" });
+      return res
+        .status(400)
+        .json({ message: "Email and password are required" });
     }
     const user = await usersRepo.findByEmail(email);
     if (!user) {
@@ -95,18 +108,21 @@ export const login = async (req, res) => {
     if (!isMatch) {
       return res.status(401).json({ message: "Invalid email or password" });
     }
-    const token = jwt.sign({ id: user._id, username: user.username, email: user.email }, getJwtSecret());
+    const token = jwt.sign(
+      { id: user._id, username: user.username, email: user.email },
+      getJwtSecret(),
+    );
     res.status(200).json({
       success: true,
       userData: publicUserData(user),
       token,
-      message: "Login successful"
+      message: "Login successful",
     });
   } catch (error) {
     console.error("Error during user login:", error);
     res.status(500).json({
       success: false,
-      message: "Server error during login"
+      message: "Server error during login",
     });
   }
 };
@@ -115,7 +131,7 @@ export const checkAuth = (req, res) => {
   res.status(200).json({
     success: true,
     userData: req.user,
-    message: "User is authenticated"
+    message: "User is authenticated",
   });
 };
 
@@ -127,7 +143,7 @@ export const deleteUser = async (req, res) => {
     if (userId !== targetUserId) {
       return res.status(403).json({
         success: false,
-        message: "You can only delete your own account"
+        message: "You can only delete your own account",
       });
     }
 
@@ -139,13 +155,13 @@ export const deleteUser = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: "Account deleted successfully"
+      message: "Account deleted successfully",
     });
   } catch (error) {
     console.error("Error deleting user:", error);
     res.status(500).json({
       success: false,
-      message: "Server error during account deletion"
+      message: "Server error during account deletion",
     });
   }
 };
@@ -157,7 +173,11 @@ export const updateProfile = async (req, res) => {
     const patch = { username, bio };
 
     if (profilePicture) {
-      if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+      if (
+        process.env.CLOUDINARY_CLOUD_NAME &&
+        process.env.CLOUDINARY_API_KEY &&
+        process.env.CLOUDINARY_API_SECRET
+      ) {
         const uploadResult = await cloudinary.uploader.upload(profilePicture);
         patch.profilePicture = uploadResult.secure_url;
       } else {
@@ -170,13 +190,13 @@ export const updateProfile = async (req, res) => {
     res.status(200).json({
       success: true,
       userData: safeUser(updatedData),
-      message: "Profile updated successfully"
+      message: "Profile updated successfully",
     });
   } catch (error) {
     console.error("Error updating user profile:", error);
     res.status(500).json({
       success: false,
-      message: "Server error during profile update"
+      message: "Server error during profile update",
     });
   }
 };

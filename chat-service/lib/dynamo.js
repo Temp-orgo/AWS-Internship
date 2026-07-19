@@ -4,25 +4,26 @@ import {
   DynamoDBClient,
   ListTablesCommand,
   ResourceInUseException,
-  ResourceNotFoundException
+  ResourceNotFoundException,
 } from "@aws-sdk/client-dynamodb";
 import {
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
   PutCommand,
-  ScanCommand
+  ScanCommand,
 } from "@aws-sdk/lib-dynamodb";
 import "./env.js";
 
 export const CHAT_TABLES = {
   users: process.env.DYNAMODB_USERS_TABLE || "ChatUsers",
   groups: process.env.DYNAMODB_GROUPS_TABLE || "ChatGroups",
-  messages: process.env.DYNAMODB_MESSAGES_TABLE || "ChatMessages"
+  messages: process.env.DYNAMODB_MESSAGES_TABLE || "ChatMessages",
 };
 
 const endpoint = process.env.DYNAMODB_ENDPOINT || "";
-const region = process.env.AWS_REGION || process.env.DYNAMODB_REGION || "us-east-1";
+const region =
+  process.env.AWS_REGION || process.env.DYNAMODB_REGION || "us-east-1";
 const hasStaticCredentials =
   Boolean(process.env.AWS_ACCESS_KEY_ID) &&
   Boolean(process.env.AWS_SECRET_ACCESS_KEY);
@@ -52,15 +53,15 @@ export const dynamoClient = new DynamoDBClient(clientConfig);
 export const dynamo = DynamoDBDocumentClient.from(dynamoClient, {
   marshallOptions: {
     convertClassInstanceToMap: true,
-    removeUndefinedValues: true
-  }
+    removeUndefinedValues: true,
+  },
 });
 
 function keySchema() {
   return {
     KeySchema: [{ AttributeName: "_id", KeyType: "HASH" }],
     AttributeDefinitions: [{ AttributeName: "_id", AttributeType: "S" }],
-    BillingMode: "PAY_PER_REQUEST"
+    BillingMode: "PAY_PER_REQUEST",
   };
 }
 
@@ -69,7 +70,11 @@ async function tableExists(TableName) {
     await dynamoClient.send(new DescribeTableCommand({ TableName }));
     return true;
   } catch (error) {
-    if (error instanceof ResourceNotFoundException || error?.name === "ResourceNotFoundException") return false;
+    if (
+      error instanceof ResourceNotFoundException ||
+      error?.name === "ResourceNotFoundException"
+    )
+      return false;
     throw error;
   }
 }
@@ -81,9 +86,14 @@ async function ensureTable(TableName) {
   }
 
   try {
-    await dynamoClient.send(new CreateTableCommand({ TableName, ...keySchema() }));
+    await dynamoClient.send(
+      new CreateTableCommand({ TableName, ...keySchema() }),
+    );
   } catch (error) {
-    if (!(error instanceof ResourceInUseException) && error?.name !== "ResourceInUseException") {
+    if (
+      !(error instanceof ResourceInUseException) &&
+      error?.name !== "ResourceInUseException"
+    ) {
       throw error;
     }
   }
@@ -93,7 +103,9 @@ async function ensureTable(TableName) {
 async function waitForActiveTable(TableName) {
   const maxAttempts = Number(process.env.DYNAMODB_TABLE_READY_ATTEMPTS || 20);
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const result = await dynamoClient.send(new DescribeTableCommand({ TableName }));
+    const result = await dynamoClient.send(
+      new DescribeTableCommand({ TableName }),
+    );
     if (result.Table?.TableStatus === "ACTIVE") return;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
@@ -101,10 +113,14 @@ async function waitForActiveTable(TableName) {
 }
 
 export async function ensureDynamoDB() {
-  await Promise.all(Object.values(CHAT_TABLES).map((tableName) => ensureTable(tableName)));
+  await Promise.all(
+    Object.values(CHAT_TABLES).map((tableName) => ensureTable(tableName)),
+  );
   const result = await dynamoClient.send(new ListTablesCommand({}));
   console.log(`DynamoDB connected at ${endpoint || `AWS region ${region}`}`);
-  console.log(`DynamoDB chat tables ready: ${Object.values(CHAT_TABLES).join(", ")}`);
+  console.log(
+    `DynamoDB chat tables ready: ${Object.values(CHAT_TABLES).join(", ")}`,
+  );
   return result.TableNames || [];
 }
 
@@ -127,7 +143,9 @@ export async function scanAll(TableName) {
   let ExclusiveStartKey;
 
   do {
-    const result = await dynamo.send(new ScanCommand({ TableName, ExclusiveStartKey }));
+    const result = await dynamo.send(
+      new ScanCommand({ TableName, ExclusiveStartKey }),
+    );
     items.push(...(result.Items || []));
     ExclusiveStartKey = result.LastEvaluatedKey;
   } while (ExclusiveStartKey);
