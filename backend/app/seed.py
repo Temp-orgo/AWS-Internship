@@ -13,7 +13,7 @@ def run() -> None:
     db = SessionLocal()
     try:
         print("Starting seed process...")
-        
+
         # 1. Create Demo Candidate
         candidate_email = "demo@student.edu"
         candidate = db.query(User).filter(User.email == candidate_email).first()
@@ -74,7 +74,7 @@ def run() -> None:
         titles = ["Software Engineer Intern", "Data Scientist Intern", "Product Manager Intern", "UI/UX Designer Intern", "Cloud Engineer Intern", "DevOps Intern", "Marketing Intern", "Business Analyst Intern"]
         companies = ["Google", "Amazon", "Microsoft", "Meta", "Apple", "Netflix", "Tesla", "Stripe", "Airbnb", "Uber", "Tech Innovators Inc.", "Startup X", "Global Systems"]
         locations = ["San Francisco, CA", "New York, NY", "Seattle, WA", "Austin, TX", "London, UK", "Remote", "Berlin, Germany"]
-        
+
         # 5. Create Job Postings (for pagination, let's create 50)
         existing_jobs = db.query(JobPosting).count()
         if existing_jobs < 50:
