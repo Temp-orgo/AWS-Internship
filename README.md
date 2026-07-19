@@ -109,6 +109,188 @@ observability/           Docker Compose observability reference configs
 docker-compose.yml       Optional Compose stack for local non-k8s development
 ```
 
+## Architecture And Local Operations Map
+
+Use this section when you need to answer three practical questions quickly: what each piece is for, where to open it locally, and which AWS service it maps to in production.
+
+### Runtime Modes
+
+| Mode | Use it for | Notes |
+| --- | --- | --- |
+| Local Kubernetes with `kind` | Default local architecture and EKS-like workflow | Runs backend, chat-service, PostgreSQL, Redis, DynamoDB Local, ingress, and monitoring inside the `internship-local` cluster. |
+| Docker Compose | Simpler local development without Kubernetes | Useful for quick app checks, but the main project workflow is the `kind` path. |
+| EKS production path | AWS deployment | Uses managed AWS services for compute, data, ingress, frontend hosting, and CI/CD. |
+
+### What Each Tool Does
+
+| Part | Tooling | What it really does here |
+| --- | --- | --- |
+| Frontend | React + Vite | Candidate/HR UI for login, dashboards, job board, applications, profile, documents, and chat. |
+| Backend API | FastAPI + SQLAlchemy + Alembic | REST API for auth, users, companies, jobs, applications, documents, dashboards, and AI matching. |
+| SQL database | PostgreSQL | Main business data: `users`, `companies`, `job_postings`, `job_applications`, `documents`, `candidate_profiles`, and related history/AI tables. |
+| Chat service | Node.js + Express + Socket.IO | Chat REST endpoints plus realtime events such as `conversation:join`, `message:send`, and `message:new`. |
+| Chat database | DynamoDB Local | Local chat tables: `ChatUsers`, `ChatGroups`, and `ChatMessages`. |
+| Realtime scaling | Redis | Socket.IO pub/sub between chat-service pods. This is not the main business database. |
+| Upload storage | Local disk or S3-compatible storage | Local development stores files under `backend/uploads`; production can store files in S3 and return presigned download URLs. |
+| Metrics | Prometheus | Scrapes `/metrics` from backend and chat-service. |
+| Dashboards | Grafana | Shows Prometheus metrics, Loki logs, and Tempo traces. |
+| Logs | Grafana Loki + Alloy | Alloy collects pod/container logs and sends them to Loki. |
+| Traces | OpenTelemetry Collector + Tempo | Backend and chat-service send OTLP traces through the collector to Tempo. |
+| Cluster UI | `k9s` | Terminal UI for inspecting Kubernetes pods, logs, services, jobs, and events. |
+| SQL client | DBeaver | GUI client for PostgreSQL only. It does not inspect DynamoDB tables. |
+
+### Local Addresses
+
+After the local `kind` stack is running:
+
+| What | Address |
+| --- | --- |
+| Frontend | `http://127.0.0.1:5173` |
+| Backend API | `http://api.internship.localhost:8080` |
+| Backend health | `http://api.internship.localhost:8080/health/ready` |
+| Backend OpenAPI docs | `http://api.internship.localhost:8080/docs` |
+| Chat API | `http://chat.internship.localhost:8080` |
+| Chat health | `http://chat.internship.localhost:8080/health/ready` |
+| Grafana | Port-forward, then open `http://127.0.0.1:3001` with `admin / admin123` |
+| Prometheus targets | Port-forward, then open `http://127.0.0.1:9092/targets` |
+| Loki API | Port-forward, then query `http://127.0.0.1:3101/loki/api/v1/query_range` |
+| Tempo metrics | Port-forward, then open `http://127.0.0.1:3201/metrics` |
+
+Start the local Kubernetes stack:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\scripts\k8s\deploy-local.ps1 -RecreateCluster
+```
+
+Run the frontend against the local Kubernetes ingress:
+
+```powershell
+Push-Location frontend
+$env:VITE_API_BASE_URL = "http://api.internship.localhost:8080"
+$env:VITE_CHAT_API_BASE_URL = "http://chat.internship.localhost:8080"
+npm run dev -- --host 127.0.0.1
+```
+
+### Logs And Cluster UI
+
+Common logs:
+
+```powershell
+kubectl logs deployment/backend -n internship -f --tail=100
+kubectl logs deployment/chat-service -n internship -f --tail=100
+kubectl logs deployment/postgres -n internship --tail=100
+kubectl logs deployment/redis -n internship --tail=100
+kubectl logs deployment/dynamodb-local -n internship --tail=100
+kubectl logs -n ingress-nginx -l app.kubernetes.io/component=controller -f --tail=100
+```
+
+Install and open `k9s` on Windows:
+
+```powershell
+winget install --id Derailed.k9s -e --accept-package-agreements --accept-source-agreements
+k9s --context kind-internship-local -n internship
+```
+
+If the current shell does not see `k9s` immediately after installation, open a new PowerShell window so the updated `PATH` is loaded.
+
+### Database Inspection
+
+#### PostgreSQL With DBeaver
+
+Open a long-running port-forward in one terminal:
+
+```powershell
+kubectl port-forward service/postgres 5432:5432 -n internship
+```
+
+DBeaver connection:
+
+| Field | Value |
+| --- | --- |
+| Driver | PostgreSQL |
+| Host | `127.0.0.1` |
+| Port | `5432` |
+| Database | `internship_tracker` |
+| User | `postgres` |
+| Password | `postgres` |
+| Schema | `public` |
+
+If local port `5432` is busy, forward to another local port:
+
+```powershell
+kubectl port-forward service/postgres 5433:5432 -n internship
+```
+
+Then use port `5433` in DBeaver.
+
+Useful SQL checks:
+
+```sql
+select current_database(), current_schema();
+
+select table_name
+from information_schema.tables
+where table_schema = 'public'
+order by table_name;
+
+select count(*) from public.users;
+```
+
+If DBeaver shows `Navigator node ... not found`, close the stale table editor tab, disconnect/reconnect the database, refresh the `public` schema, and open the table again from the refreshed navigator. This usually happens after recreating the local cluster or database because DBeaver kept an old object reference.
+
+#### DynamoDB Local
+
+DynamoDB Local is not visible in DBeaver. Use AWS CLI or `dynamodb-admin`.
+
+Open a port-forward:
+
+```powershell
+kubectl port-forward service/dynamodb-local 8000:8000 -n internship
+```
+
+List local chat tables:
+
+```powershell
+$env:AWS_ACCESS_KEY_ID = "local"
+$env:AWS_SECRET_ACCESS_KEY = "local"
+aws dynamodb list-tables --endpoint-url http://127.0.0.1:8000 --region ap-southeast-1
+```
+
+Open the DynamoDB browser UI:
+
+```powershell
+$env:DYNAMO_ENDPOINT = "http://127.0.0.1:8000"
+$env:AWS_REGION = "ap-southeast-1"
+$env:AWS_ACCESS_KEY_ID = "local"
+$env:AWS_SECRET_ACCESS_KEY = "local"
+$env:PORT = "8002"
+npx dynamodb-admin
+```
+
+Then open:
+
+```text
+http://127.0.0.1:8002
+```
+
+### AWS Service Mapping
+
+| Local component | AWS production equivalent |
+| --- | --- |
+| `kind` Kubernetes cluster | Amazon EKS |
+| `ingress-nginx` local ingress | AWS Load Balancer Controller + Application Load Balancer |
+| Local Docker images | Amazon ECR |
+| PostgreSQL container | Amazon RDS PostgreSQL |
+| DynamoDB Local | Amazon DynamoDB |
+| Redis container | Amazon ElastiCache / Valkey Redis |
+| React/Vite dev server | S3 static hosting + CloudFront |
+| Local file uploads | S3 bucket |
+| Kubernetes Secret / GitHub environment secrets | AWS Secrets Manager, Kubernetes Secret, or GitHub Environment Secrets |
+| Prometheus/Grafana/Loki/Tempo local stack | Self-hosted observability on EKS, or AWS-managed observability services where appropriate |
+| GitHub Actions deployment | GitHub OIDC role assumption into AWS |
+| Local API/chat hostnames | Route 53 + ACM + ALB host rules |
+
 ## Local Kubernetes Quick Start
 
 Prerequisites:
@@ -530,6 +712,24 @@ Shell script syntax:
 
 ```bash
 docker run --rm -v "${PWD}:/repo" -w /repo bash:5.2 bash -n scripts/k8s/deploy-local.sh scripts/k8s/deploy-eks.sh
+```
+
+Infrastructure gate before commit:
+
+```powershell
+.\scripts\check-infra.ps1 -SecretsMode Staged
+```
+
+```bash
+bash scripts/check-infra.sh --staged-secrets
+```
+
+This gate covers Dockerfiles with Hadolint, shell scripts with ShellCheck, Docker Compose config, Kubernetes manifests with Kubeconform, Kustomize and Helm when present, GitHub Actions with actionlint, HIGH/CRITICAL Trivy scans, and staged secrets with Gitleaks. The scripts use local CLIs when installed and fall back to Docker images when they are missing.
+
+Enable the repository pre-commit hook:
+
+```bash
+git config core.hooksPath .githooks
 ```
 
 Whitespace check:
