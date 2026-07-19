@@ -27,4 +27,3 @@ prometheus:
 
 alertmanager:
   enabled: true
-

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if [[ "${SKIP_INFRA_CHECKS:-}" == "1" ]]; then
+  echo "Skipping infra checks because SKIP_INFRA_CHECKS=1."
+  exit 0
+fi
+
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    if command -v pwsh >/dev/null 2>&1; then
+      pwsh -NoProfile -File scripts/check-infra.ps1 -SecretsMode Staged
+    else
+      powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-infra.ps1 -SecretsMode Staged
+    fi
+    ;;
+  *)
+    bash scripts/check-infra.sh --staged-secrets
+    ;;
+esac

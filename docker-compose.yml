@@ -67,7 +67,7 @@ services:
 
       SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
-      CHAT_CORS_ORIGIN: ${CHAT_CORS_ORIGIN:-http://localhost:5173}
+      CHAT_CORS_ORIGIN: ${CHAT_CORS_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
 
       REDIS_URL: redis://redis:6379
       REDIS_ENABLED: ${REDIS_ENABLED:-true}

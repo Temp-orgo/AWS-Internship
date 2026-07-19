@@ -26,4 +26,3 @@ data:
   OTEL_SDK_DISABLED: "false"
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.monitoring.svc.cluster.local:4317
   OTEL_SERVICE_VERSION: eks
-

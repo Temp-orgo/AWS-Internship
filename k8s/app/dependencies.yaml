@@ -25,6 +25,11 @@ spec:
       labels:
         app: postgres
     spec:
+      securityContext:
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgres
           image: postgres:16-alpine
@@ -55,6 +60,10 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            - name: postgres-run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
 
           readinessProbe:
             exec:
@@ -74,10 +83,24 @@ spec:
               cpu: 500m
               memory: 512Mi
 
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            capabilities:
+              drop:
+                - ALL
+
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: postgres-data
+        - name: postgres-run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -107,6 +130,11 @@ spec:
       labels:
         app: redis
     spec:
+      securityContext:
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redis
           image: redis:7-alpine
@@ -119,6 +147,10 @@ spec:
           ports:
             - name: redis
               containerPort: 6379
+
+          volumeMounts:
+            - name: data
+              mountPath: /data
 
           readinessProbe:
             exec:
@@ -135,6 +167,20 @@ spec:
             limits:
               cpu: 300m
               memory: 256Mi
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            capabilities:
+              drop:
+                - ALL
+
+      volumes:
+        - name: data
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -176,6 +222,11 @@ spec:
       labels:
         app: dynamodb-local
     spec:
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: dynamodb-local
           image: amazon/dynamodb-local:latest
@@ -196,6 +247,8 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /home/dynamodblocal/data
+            - name: tmp
+              mountPath: /tmp
 
           resources:
             requests:
@@ -205,10 +258,22 @@ spec:
               cpu: 500m
               memory: 512Mi
 
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            capabilities:
+              drop:
+                - ALL
+
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: dynamodb-data
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

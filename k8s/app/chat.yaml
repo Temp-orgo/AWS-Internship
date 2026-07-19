@@ -24,6 +24,13 @@ spec:
 
     spec:
       serviceAccountName: internship-app
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
 
       containers:
@@ -34,6 +41,10 @@ spec:
           ports:
             - name: http
               containerPort: 3000
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
 
           env:
             - name: NODE_ENV
@@ -86,9 +97,14 @@ spec:
 
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

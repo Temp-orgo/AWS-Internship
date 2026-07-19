@@ -102,4 +102,3 @@ fi
 if [[ -n "${CHAT_HEALTH_URL:-}" ]]; then
   curl -fsS "${CHAT_HEALTH_URL%/}/health/ready"
 fi
-
