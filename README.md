@@ -20,6 +20,257 @@ The current architecture is centered on Kubernetes:
 - EKS deploy script: [scripts/k8s/deploy-eks.sh](scripts/k8s/deploy-eks.sh)
 - GitHub Actions workflows: [.github/workflows](.github/workflows)
 
+## New Developer Setup
+
+Use this section first when you clone the repository on a new machine. Start with
+Docker Compose because it creates PostgreSQL, Redis, DynamoDB Local, backend,
+chat-service, and frontend together. Use the Kubernetes path after the Compose
+path works.
+
+### Required Tools
+
+| Tool | Recommended version | Required for |
+| --- | --- | --- |
+| Git | Current stable | Cloning and commits |
+| Docker Desktop or Docker Engine | Current stable with Compose v2 | First run, local dependencies, CI smoke parity |
+| Node.js | `22.x` | Frontend and chat-service local commands |
+| Python | `3.12.x` | Backend and repository quality commands |
+| kubectl | Current stable | Local Kubernetes mode |
+| kind | Current stable | Local Kubernetes mode |
+| Helm | Current stable | Local Kubernetes observability installs |
+
+Verify the tools before running the app:
+
+```powershell
+git --version
+docker version
+docker compose version
+node --version
+npm --version
+py -3.12 --version
+kubectl version --client
+kind version
+helm version
+```
+
+On macOS/Linux, use `python3.12 --version` instead of `py -3.12 --version`.
+Docker Desktop must be open and fully started before any `docker compose`,
+`docker build`, or `kind` command.
+
+### Clone And Configure
+
+```bash
+git clone https://github.com/AWS-internship-26floor/AWS-Internship.git
+cd AWS-Internship
+```
+
+Create the local Compose environment file:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+macOS/Linux:
+
+```bash
+cp .env.example .env
+```
+
+For local development the example values are enough to boot. If you change
+`SECRET_KEY`, keep every JWT secret value in local env files aligned with it.
+The browser-facing URLs intentionally use `127.0.0.1` because it avoids common
+Windows/WSL `localhost` listener surprises.
+
+### Fastest First Run With Docker Compose
+
+Run this from the repository root:
+
+```bash
+docker compose up -d --build db redis dynamodb-local backend chat-service frontend
+```
+
+Wait for health checks:
+
+```bash
+python scripts/ci/wait_for_http.py --timeout 180 --interval 5 http://127.0.0.1:8001/health/live http://127.0.0.1:8001/health/ready http://127.0.0.1:3000/health/live http://127.0.0.1:3000/health/ready
+```
+
+If Python is not installed yet, open these URLs manually in the browser:
+
+```text
+http://127.0.0.1:8001/health/ready
+http://127.0.0.1:3000/health/ready
+```
+
+Seed demo data after backend is healthy:
+
+```bash
+docker compose exec backend python -m app.seed
+```
+
+Open the app:
+
+```text
+Frontend: http://127.0.0.1:5173
+Backend:  http://127.0.0.1:8001
+API docs: http://127.0.0.1:8001/docs
+Chat:     http://127.0.0.1:3000
+```
+
+Demo logins after seeding:
+
+```text
+Candidate: demo@student.edu / password123
+HR:        hr@company.com / password123
+```
+
+Useful Compose commands:
+
+```bash
+docker compose ps
+docker compose logs -f backend
+docker compose logs -f chat-service
+docker compose logs -f frontend
+docker compose down
+```
+
+Reset all Compose database state only when you intentionally want a clean
+machine:
+
+```bash
+docker compose down -v --remove-orphans
+```
+
+### Local Kubernetes Mode
+
+Stop the Compose app first if it is running:
+
+```bash
+docker compose down
+```
+
+Windows PowerShell:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\scripts\k8s\deploy-local.ps1 -RecreateCluster
+```
+
+macOS/Linux:
+
+```bash
+chmod +x scripts/k8s/deploy-local.sh
+./scripts/k8s/deploy-local.sh --recreate-cluster
+```
+
+Run the frontend against the local Kubernetes ingress:
+
+```powershell
+Push-Location frontend
+npm ci
+$env:VITE_API_BASE_URL = "http://api.internship.localhost:8080"
+$env:VITE_CHAT_API_BASE_URL = "http://chat.internship.localhost:8080"
+npm run dev -- --host 127.0.0.1
+Pop-Location
+```
+
+macOS/Linux:
+
+```bash
+cd frontend
+npm ci
+VITE_API_BASE_URL=http://api.internship.localhost:8080 \
+VITE_CHAT_API_BASE_URL=http://chat.internship.localhost:8080 \
+npm run dev -- --host 127.0.0.1
+```
+
+Kubernetes health URLs:
+
+```text
+http://api.internship.localhost:8080/health/ready
+http://chat.internship.localhost:8080/health/ready
+```
+
+Seed demo data in Kubernetes mode:
+
+```bash
+kubectl exec deployment/backend -n internship -- python -m app.seed
+```
+
+### Local Quality Checks
+
+Run the same core checks before opening a PR.
+
+Backend:
+
+```powershell
+Push-Location backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+$env:PYTHONPATH = (Get-Location).Path
+$env:DATABASE_URL = "sqlite:///./test.db"
+$env:SECRET_KEY = "test-secret"
+python -m ruff format --check .
+python -m ruff check .
+python -m mypy app tests
+python -m pytest
+Pop-Location
+```
+
+macOS/Linux backend:
+
+```bash
+cd backend
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+PYTHONPATH="$PWD" DATABASE_URL="sqlite:///./test.db" SECRET_KEY="test-secret" \
+  python -m pytest
+python -m ruff format --check .
+python -m ruff check .
+python -m mypy app tests
+```
+
+Chat service:
+
+```bash
+cd chat-service
+npm ci
+npm run check
+npm run lint
+npm run format:check
+npm run test:ci
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm ci
+npm run build
+```
+
+Repository quality:
+
+```bash
+python -m pip install PyYAML==6.0.3 pre-commit==4.6.0
+python scripts/ci/repository_quality.py
+python -m pre_commit run --all-files --show-diff-on-failure
+```
+
+### Common First-Run Problems
+
+| Symptom | Fix |
+| --- | --- |
+| `docker` cannot connect | Open Docker Desktop and wait until the engine is running. |
+| Port already in use | Stop the other service or change the matching port in `.env`; check with `Get-NetTCPConnection -LocalPort 5173,8001,3000,8080 -State Listen` on Windows. |
+| Backend cannot reach Postgres from Compose | Keep Compose `DATABASE_URL` pointed at `db:5432`; use `127.0.0.1:5432` only when running backend directly on the host. |
+| Chat readiness fails | Ensure `redis` and `dynamodb-local` are running; restart with `docker compose up -d redis dynamodb-local chat-service`. |
+| Browser works on `127.0.0.1` but not `localhost` | Use `127.0.0.1` for local checks when Windows/WSL resolves `localhost` to a different listener. |
+| Kubernetes ingress returns `503` | Check `kubectl get pods,endpoints -n internship`; a `503` usually means no ready backend/chat pod, not a browser CORS issue. |
+| kind runs stale code | Rebuild images, load them into `internship-local`, then restart deployments with the commands in the local Kubernetes section below. |
+
 ## Architecture
 
 ```mermaid
