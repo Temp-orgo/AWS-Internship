@@ -1,5 +1,11 @@
 import crypto from "node:crypto";
-import { CHAT_TABLES, deleteItem, getItem, putItem, scanAll } from "../lib/dynamo.js";
+import {
+  CHAT_TABLES,
+  deleteItem,
+  getItem,
+  putItem,
+  scanAll,
+} from "../lib/dynamo.js";
 
 function now() {
   return new Date().toISOString();
@@ -11,7 +17,7 @@ function id() {
 
 function cloneWithoutPassword(user) {
   if (!user) return null;
-  const { password, ...safeUser } = user;
+  const { password: _password, ...safeUser } = user;
   return safeUser;
 }
 
@@ -20,11 +26,17 @@ function normalizeList(value) {
 }
 
 function byCreatedAtAsc(a, b) {
-  return new Date(a.createdAt || a.timestamp || 0) - new Date(b.createdAt || b.timestamp || 0);
+  return (
+    new Date(a.createdAt || a.timestamp || 0) -
+    new Date(b.createdAt || b.timestamp || 0)
+  );
 }
 
 function byUpdatedAtDesc(a, b) {
-  return new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0);
+  return (
+    new Date(b.updatedAt || b.createdAt || 0) -
+    new Date(a.updatedAt || a.createdAt || 0)
+  );
 }
 
 export const usersRepo = {
@@ -40,7 +52,7 @@ export const usersRepo = {
       profilePicture: data.profilePicture,
       bio: data.bio || "",
       createdAt: data.createdAt || timestamp,
-      updatedAt: timestamp
+      updatedAt: timestamp,
     };
     return putItem(CHAT_TABLES.users, user);
   },
@@ -59,7 +71,9 @@ export const usersRepo = {
 
   async listExcept(userId) {
     const users = await this.list();
-    return users.filter((user) => user._id !== String(userId)).map(cloneWithoutPassword);
+    return users
+      .filter((user) => user._id !== String(userId))
+      .map(cloneWithoutPassword);
   },
 
   async findByEmail(email) {
@@ -76,12 +90,22 @@ export const usersRepo = {
 
   async findByEmailOrUsername(email, username) {
     const users = await this.list();
-    return users.find((user) => user.email === email || user.username === username) || null;
+    return (
+      users.find(
+        (user) => user.email === email || user.username === username,
+      ) || null
+    );
   },
 
   async findByAppUserIdOrEmail(appUserId, email) {
     const users = await this.list();
-    return users.find((user) => (appUserId && user.appUserId === appUserId) || (email && user.email === email)) || null;
+    return (
+      users.find(
+        (user) =>
+          (appUserId && user.appUserId === appUserId) ||
+          (email && user.email === email),
+      ) || null
+    );
   },
 
   async existsByUsername(username) {
@@ -92,19 +116,26 @@ export const usersRepo = {
   async update(userId, patch) {
     const current = await this.getById(userId);
     if (!current) return null;
-    const updated = { ...current, ...patch, _id: current._id, updatedAt: now() };
+    const updated = {
+      ...current,
+      ...patch,
+      _id: current._id,
+      updatedAt: now(),
+    };
     return putItem(CHAT_TABLES.users, updated);
   },
 
   async delete(userId) {
     await deleteItem(CHAT_TABLES.users, String(userId));
-  }
+  },
 };
 
 export const messagesRepo = {
   async create(data) {
     if ((data.receiver && data.group) || (!data.receiver && !data.group)) {
-      throw new Error("Message must have either receiver or group, not both or neither");
+      throw new Error(
+        "Message must have either receiver or group, not both or neither",
+      );
     }
     const timestamp = now();
     const message = {
@@ -120,7 +151,7 @@ export const messagesRepo = {
       editedAt: data.editedAt,
       timestamp: data.timestamp || timestamp,
       createdAt: data.createdAt || timestamp,
-      updatedAt: timestamp
+      updatedAt: timestamp,
     };
     return putItem(CHAT_TABLES.messages, message);
   },
@@ -138,43 +169,77 @@ export const messagesRepo = {
     const second = String(userB);
     const messages = await this.list();
     return messages
-      .filter((message) =>
-        (message.sender === first && message.receiver === second) ||
-        (message.sender === second && message.receiver === first)
+      .filter(
+        (message) =>
+          (message.sender === first && message.receiver === second) ||
+          (message.sender === second && message.receiver === first),
       )
       .sort(byCreatedAtAsc);
   },
 
   async listGroup(groupId) {
     const messages = await this.list();
-    return messages.filter((message) => message.group === String(groupId)).sort(byCreatedAtAsc);
+    return messages
+      .filter((message) => message.group === String(groupId))
+      .sort(byCreatedAtAsc);
   },
 
   async countUnreadFromSender(senderId, receiverId) {
     const messages = await this.list();
-    return messages.filter((message) => message.sender === String(senderId) && message.receiver === String(receiverId) && !message.seen).length;
+    return messages.filter(
+      (message) =>
+        message.sender === String(senderId) &&
+        message.receiver === String(receiverId) &&
+        !message.seen,
+    ).length;
   },
 
   async markDirectSeen(senderId, receiverId) {
     const messages = await this.list();
-    const targets = messages.filter((message) => message.sender === String(senderId) && message.receiver === String(receiverId) && !message.seen);
-    await Promise.all(targets.map((message) => putItem(CHAT_TABLES.messages, { ...message, seen: true, updatedAt: now() })));
+    const targets = messages.filter(
+      (message) =>
+        message.sender === String(senderId) &&
+        message.receiver === String(receiverId) &&
+        !message.seen,
+    );
+    await Promise.all(
+      targets.map((message) =>
+        putItem(CHAT_TABLES.messages, {
+          ...message,
+          seen: true,
+          updatedAt: now(),
+        }),
+      ),
+    );
   },
 
   async markGroupSeen(groupId, userId) {
     const messages = await this.listGroup(groupId);
-    const targets = messages.filter((message) => message.sender !== String(userId) && !normalizeList(message.seenBy).includes(String(userId)));
-    await Promise.all(targets.map((message) => putItem(CHAT_TABLES.messages, {
-      ...message,
-      seenBy: [...normalizeList(message.seenBy), String(userId)],
-      updatedAt: now()
-    })));
+    const targets = messages.filter(
+      (message) =>
+        message.sender !== String(userId) &&
+        !normalizeList(message.seenBy).includes(String(userId)),
+    );
+    await Promise.all(
+      targets.map((message) =>
+        putItem(CHAT_TABLES.messages, {
+          ...message,
+          seenBy: [...normalizeList(message.seenBy), String(userId)],
+          updatedAt: now(),
+        }),
+      ),
+    );
   },
 
   async update(messageId, patch) {
     const current = await this.getById(messageId);
     if (!current) return null;
-    const updated = { ...current, ...patch, _id: current._id, updatedAt: now() };
+    const updated = {
+      ...current,
+      ...patch,
+      _id: current._id,
+      updatedAt: now(),
+    };
     return putItem(CHAT_TABLES.messages, updated);
   },
 
@@ -185,7 +250,7 @@ export const messagesRepo = {
   async deleteByGroup(groupId) {
     const messages = await this.listGroup(groupId);
     await Promise.all(messages.map((message) => this.delete(message._id)));
-  }
+  },
 };
 
 export const groupsRepo = {
@@ -201,7 +266,7 @@ export const groupsRepo = {
       admins: normalizeList(data.admins),
       lastMessage: data.lastMessage,
       createdAt: data.createdAt || timestamp,
-      updatedAt: timestamp
+      updatedAt: timestamp,
     };
     return putItem(CHAT_TABLES.groups, group);
   },
@@ -216,19 +281,26 @@ export const groupsRepo = {
 
   async listForMember(userId) {
     const groups = await this.list();
-    return groups.filter((group) => normalizeList(group.members).includes(String(userId))).sort(byUpdatedAtDesc);
+    return groups
+      .filter((group) => normalizeList(group.members).includes(String(userId)))
+      .sort(byUpdatedAtDesc);
   },
 
   async update(groupId, patch) {
     const current = await this.getById(groupId);
     if (!current) return null;
-    const updated = { ...current, ...patch, _id: current._id, updatedAt: now() };
+    const updated = {
+      ...current,
+      ...patch,
+      _id: current._id,
+      updatedAt: now(),
+    };
     return putItem(CHAT_TABLES.groups, updated);
   },
 
   async delete(groupId) {
     await deleteItem(CHAT_TABLES.groups, String(groupId));
-  }
+  },
 };
 
 export async function populateUser(userId) {
@@ -236,7 +308,9 @@ export async function populateUser(userId) {
 }
 
 export async function populateMembers(memberIds) {
-  const users = await Promise.all(normalizeList(memberIds).map((memberId) => usersRepo.getSafeById(memberId)));
+  const users = await Promise.all(
+    normalizeList(memberIds).map((memberId) => usersRepo.getSafeById(memberId)),
+  );
   return users.filter(Boolean);
 }
 
@@ -245,7 +319,9 @@ export async function populateGroup(group) {
   const [members, creator, lastMessage] = await Promise.all([
     populateMembers(group.members),
     usersRepo.getSafeById(group.creator),
-    group.lastMessage ? messagesRepo.getById(group.lastMessage) : Promise.resolve(null)
+    group.lastMessage
+      ? messagesRepo.getById(group.lastMessage)
+      : Promise.resolve(null),
   ]);
   return { ...group, members, creator, lastMessage };
 }

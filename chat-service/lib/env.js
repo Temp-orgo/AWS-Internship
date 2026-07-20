@@ -7,4 +7,8 @@ const serviceRoot = path.resolve(path.dirname(__filename), "..");
 const workspaceRoot = path.resolve(serviceRoot, "..");
 
 dotenv.config({ path: path.join(workspaceRoot, ".env"), quiet: true });
-dotenv.config({ path: path.join(serviceRoot, ".env"), override: true, quiet: true });
+dotenv.config({
+  path: path.join(serviceRoot, ".env"),
+  override: true,
+  quiet: true,
+});

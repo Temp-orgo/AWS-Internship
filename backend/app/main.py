@@ -1,31 +1,25 @@
 import logging
 from pathlib import Path
 from time import perf_counter
-from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.logging_config import setup_logging
-from app.core.tracing import configure_tracing
-from app.db.database import Base, engine, get_db
-from app.db import models
-from app.routers import ai, applications, auth, dashboard, documents
-from app.routers import candidate, companies, hr, jobs
-
-from time import perf_counter
-
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-
 from app.core.metrics import (
     HTTP_REQUEST_DURATION_SECONDS,
     HTTP_REQUESTS_IN_PROGRESS,
     HTTP_REQUESTS_TOTAL,
 )
+from app.core.tracing import configure_tracing
+from app.db.database import Base, engine, get_db
+from app.routers import ai, applications, auth, candidate, companies, dashboard, documents, hr, jobs
+
 setup_logging()
 settings = get_settings()
 http_logger = logging.getLogger("app.http")
@@ -60,9 +54,7 @@ async def prometheus_metrics_middleware(
         return response
 
     finally:
-        duration_seconds = (
-            perf_counter() - started_at
-        )
+        duration_seconds = perf_counter() - started_at
 
         route_object = request.scope.get("route")
 
@@ -87,6 +79,7 @@ async def prometheus_metrics_middleware(
             method=method,
         ).dec()
 
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -102,6 +95,7 @@ if settings.STORAGE_BACKEND.lower() == "local":
         name="uploads",
     )
 
+
 @app.get(
     "/metrics",
     include_in_schema=False,
@@ -114,6 +108,7 @@ def prometheus_metrics():
         },
     )
 
+
 @app.on_event("startup")
 def create_tables_for_local_mvp() -> None:
     Base.metadata.create_all(bind=engine)
@@ -124,17 +119,24 @@ def create_tables_for_local_mvp() -> None:
             with engine.begin() as connection:
                 if engine.dialect.name == "sqlite":
                     connection.execute(
-                        text("ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'candidate'")
+                        text(
+                            "ALTER TABLE users ADD COLUMN role VARCHAR(20) "
+                            "NOT NULL DEFAULT 'candidate'"
+                        )
                     )
                 else:
                     connection.execute(
-                        text("ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'candidate'")
+                        text(
+                            "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) "
+                            "NOT NULL DEFAULT 'candidate'"
+                        )
                     )
 
 
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
 
 @app.get("/health/live", include_in_schema=False)
 def liveness():
@@ -155,6 +157,7 @@ def readiness(db: Session = Depends(get_db)):
             "postgres": True,
         },
     }
+
 
 app.include_router(auth.router)
 app.include_router(applications.router)

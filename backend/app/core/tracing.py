@@ -1,22 +1,34 @@
 import logging
 import os
+from typing import Any
 
 from fastapi import FastAPI
 
+trace: Any = None
+OTLPSpanExporter: Any = None
+FastAPIInstrumentor: Any = None
+Resource: Any = None
+TracerProvider: Any = None
+BatchSpanProcessor: Any = None
+
 try:
-    from opentelemetry import trace
-    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-    from opentelemetry.sdk.resources import Resource
-    from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    from opentelemetry import trace as otel_trace
+    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
+        OTLPSpanExporter as OtlpSpanExporter,
+    )
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor as OTelFastAPIInstrumentor
+    from opentelemetry.sdk.resources import Resource as OTelResource
+    from opentelemetry.sdk.trace import TracerProvider as OTelTracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor as OTelBatchSpanProcessor
+
+    trace = otel_trace
+    OTLPSpanExporter = OtlpSpanExporter
+    FastAPIInstrumentor = OTelFastAPIInstrumentor
+    Resource = OTelResource
+    TracerProvider = OTelTracerProvider
+    BatchSpanProcessor = OTelBatchSpanProcessor
 except ImportError:
-    trace = None
-    OTLPSpanExporter = None
-    FastAPIInstrumentor = None
-    Resource = None
-    TracerProvider = None
-    BatchSpanProcessor = None
+    pass
 
 
 logger = logging.getLogger("app.tracing")
@@ -36,15 +48,18 @@ def configure_tracing(app: FastAPI) -> None:
         return
 
     if not os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"):
-        logger.info("OpenTelemetry tracing is disabled because OTEL_EXPORTER_OTLP_ENDPOINT is unset.")
+        logger.info(
+            "OpenTelemetry tracing is disabled because OTEL_EXPORTER_OTLP_ENDPOINT is unset."
+        )
         return
 
     service_name = os.getenv("OTEL_SERVICE_NAME") or os.getenv("SERVICE_NAME", "internship-api")
+    environment = os.getenv("APP_ENV", os.getenv("ENVIRONMENT", "development"))
     resource = Resource.create(
         {
             "service.name": service_name,
             "service.version": os.getenv("SERVICE_VERSION", "local"),
-            "deployment.environment": os.getenv("APP_ENV", os.getenv("ENVIRONMENT", "development")),
+            "deployment.environment": environment,
         },
     )
 

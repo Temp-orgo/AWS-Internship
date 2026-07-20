@@ -2,13 +2,11 @@ import "../lib/env.js";
 
 let sdk;
 
-
 function isTracingDisabled() {
   return ["1", "true", "yes"].includes(
     String(process.env.OTEL_SDK_DISABLED || "false").toLowerCase(),
   );
 }
-
 
 export async function startTracing() {
   if (isTracingDisabled() || !process.env.OTEL_EXPORTER_OTLP_ENDPOINT) {
@@ -34,19 +32,13 @@ export async function startTracing() {
         process.env.SERVICE_NAME ||
         "chat-service",
 
-      "service.version":
-        process.env.SERVICE_VERSION ||
-        "local",
+      "service.version": process.env.SERVICE_VERSION || "local",
 
       "deployment.environment":
-        process.env.APP_ENV ||
-        process.env.NODE_ENV ||
-        "development",
+        process.env.APP_ENV || process.env.NODE_ENV || "development",
     }),
     traceExporter: new OTLPTraceExporter(),
-    instrumentations: [
-      getNodeAutoInstrumentations(),
-    ],
+    instrumentations: [getNodeAutoInstrumentations()],
   });
 
   sdk.start();
@@ -55,7 +47,6 @@ export async function startTracing() {
   return sdk;
 }
 
-
 export async function shutdownTracing() {
   if (!sdk) {
     return;
@@ -63,6 +54,5 @@ export async function shutdownTracing() {
 
   await sdk.shutdown();
 }
-
 
 await startTracing();

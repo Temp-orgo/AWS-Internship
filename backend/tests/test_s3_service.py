@@ -13,9 +13,7 @@ def test_presigned_url_uses_regional_virtual_host(monkeypatch):
 
     try:
         url = generate_presigned_url("users/demo-user/documents/test.pdf")
-        assert url.startswith(
-            "https://internship-tracker.s3.ap-southeast-2.amazonaws.com/"
-        )
+        assert url.startswith("https://internship-tracker.s3.ap-southeast-2.amazonaws.com/")
         assert "X-Amz-Algorithm=AWS4-HMAC-SHA256" in url
         assert "S3_PUBLIC_BASE_URL" not in url
     finally:

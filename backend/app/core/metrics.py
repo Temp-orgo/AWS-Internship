@@ -1,6 +1,5 @@
 from prometheus_client import Counter, Gauge, Histogram
 
-
 HTTP_REQUESTS_TOTAL = Counter(
     "internship_api_http_requests_total",
     "Total number of completed HTTP requests.",

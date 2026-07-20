@@ -2,9 +2,8 @@ import json
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
-
 
 STANDARD_FIELDS = {
     "name",
@@ -34,7 +33,7 @@ STANDARD_FIELDS = {
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "level": record.levelname.lower(),
             "service": os.getenv(
                 "SERVICE_NAME",
@@ -49,16 +48,11 @@ class JsonFormatter(logging.Formatter):
         }
 
         for key, value in record.__dict__.items():
-            if (
-                key not in STANDARD_FIELDS
-                and not key.startswith("_")
-            ):
+            if key not in STANDARD_FIELDS and not key.startswith("_"):
                 payload[key] = value
 
         if record.exc_info:
-            payload["exception"] = self.formatException(
-                record.exc_info
-            )
+            payload["exception"] = self.formatException(record.exc_info)
 
         return json.dumps(
             payload,
@@ -74,9 +68,7 @@ def setup_logging() -> None:
     root_logger = logging.getLogger()
     root_logger.handlers.clear()
     root_logger.addHandler(handler)
-    root_logger.setLevel(
-        os.getenv("LOG_LEVEL", "INFO").upper()
-    )
+    root_logger.setLevel(os.getenv("LOG_LEVEL", "INFO").upper())
 
     # Đưa Uvicorn logs qua root formatter.
     for logger_name in (

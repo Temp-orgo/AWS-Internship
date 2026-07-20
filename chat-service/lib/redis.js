@@ -42,16 +42,15 @@ export async function connectRedisAdapter(io) {
     dependencyUp.labels("redis").set(0);
     console.error("Redis adapter connection failed:", error.message);
     if (required) throw error;
-    console.warn("Continuing with in-memory Socket.IO adapter. Set REDIS_ADAPTER_REQUIRED=true to fail fast.");
+    console.warn(
+      "Continuing with in-memory Socket.IO adapter. Set REDIS_ADAPTER_REQUIRED=true to fail fast.",
+    );
     return false;
   }
 }
 
 export async function closeRedisAdapter() {
-  await Promise.allSettled([
-    subClient?.destroy?.(),
-    pubClient?.destroy?.()
-  ]);
+  await Promise.allSettled([subClient?.destroy?.(), pubClient?.destroy?.()]);
 }
 
 export function getRedisStatus() {

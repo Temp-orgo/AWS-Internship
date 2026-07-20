@@ -51,4 +51,3 @@ spec:
                 name: chat-service
                 port:
                   name: http
-

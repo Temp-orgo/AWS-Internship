@@ -5,7 +5,6 @@ from app.db import models, schemas
 from app.db.database import get_db
 from app.dependencies import require_company_owner_or_member, require_role
 
-
 router = APIRouter(prefix="/companies", tags=["companies"])
 
 
@@ -16,9 +15,7 @@ def create_company(
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
     existing = (
-        db.query(models.Company)
-        .filter(models.Company.owner_user_id == current_user.id)
-        .first()
+        db.query(models.Company).filter(models.Company.owner_user_id == current_user.id).first()
     )
     if existing:
         raise HTTPException(status_code=400, detail="You already have a company profile")
@@ -36,9 +33,7 @@ def get_my_company(
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
     company = (
-        db.query(models.Company)
-        .filter(models.Company.owner_user_id == current_user.id)
-        .first()
+        db.query(models.Company).filter(models.Company.owner_user_id == current_user.id).first()
     )
     if not company:
         raise HTTPException(status_code=404, detail="Company not found")

@@ -3,7 +3,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
-
 APPLICATION_STATUS_VALUES = ["Saved", "Applied", "Interview", "Offer", "Rejected", "Accepted"]
 DOCUMENT_TYPE_VALUES = ["CV", "Transcript", "Certificate", "Other"]
 USER_ROLE_VALUES = ["candidate", "hr", "admin"]
@@ -194,7 +193,11 @@ class JobPostingBase(BaseModel):
 
     @model_validator(mode="after")
     def validate_salary_range(self):
-        if self.salary_min is not None and self.salary_max is not None and self.salary_max < self.salary_min:
+        if (
+            self.salary_min is not None
+            and self.salary_max is not None
+            and self.salary_max < self.salary_min
+        ):
             raise ValueError("salary_max must be greater than or equal to salary_min")
         return self
 
@@ -218,7 +221,11 @@ class JobPostingUpdate(BaseModel):
 
     @model_validator(mode="after")
     def validate_salary_range(self):
-        if self.salary_min is not None and self.salary_max is not None and self.salary_max < self.salary_min:
+        if (
+            self.salary_min is not None
+            and self.salary_max is not None
+            and self.salary_max < self.salary_min
+        ):
             raise ValueError("salary_max must be greater than or equal to salary_min")
         return self
 

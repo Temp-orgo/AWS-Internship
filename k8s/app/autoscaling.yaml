@@ -59,4 +59,3 @@ spec:
   selector:
     matchLabels:
       app: chat-service
-

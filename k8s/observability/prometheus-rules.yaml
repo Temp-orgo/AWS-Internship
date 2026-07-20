@@ -79,4 +79,3 @@ spec:
           annotations:
             summary: Internship pod is crash looping
             description: Pod {{ $labels.pod }} container {{ $labels.container }} is in CrashLoopBackOff.
-

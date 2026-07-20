@@ -5,9 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.db import models, schemas
 from app.db.database import get_db
-from app.dependencies import get_current_user, require_application_owner, require_role
+from app.dependencies import require_application_owner, require_role
 from app.services.storage_service import StorageService
-
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/applications", tags=["applications"])

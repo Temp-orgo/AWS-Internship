@@ -1,17 +1,20 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy.orm import Session
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token, get_password_hash, verify_password
 from app.db import models, schemas
 from app.db.database import get_db
 from app.dependencies import get_current_user
 
-
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _form_text(value: object) -> str:
+    return value if isinstance(value, str) else ""
 
 
 @router.post("/register", response_model=schemas.UserRead, status_code=status.HTTP_201_CREATED)
@@ -37,11 +40,13 @@ async def parse_login_request(request: Request) -> schemas.LoginRequest:
     content_type = request.headers.get("content-type", "")
 
     try:
-        if content_type.startswith("application/x-www-form-urlencoded") or content_type.startswith("multipart/form-data"):
+        if content_type.startswith("application/x-www-form-urlencoded") or content_type.startswith(
+            "multipart/form-data"
+        ):
             form = await request.form()
             return schemas.LoginRequest(
-                email=form.get("username", ""),
-                password=form.get("password", ""),
+                email=_form_text(form.get("username", "")),
+                password=_form_text(form.get("password", "")),
             )
         return schemas.LoginRequest.model_validate(await request.json())
     except (ValidationError, ValueError) as exc:

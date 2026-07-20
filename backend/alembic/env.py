@@ -1,16 +1,15 @@
+import sys
 from logging.config import fileConfig
 from pathlib import Path
-import sys
+
+from sqlalchemy import engine_from_config, pool
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import get_settings
 from app.db.database import Base, get_sqlalchemy_database_url
-from app.db import models
-
 
 config = context.config
 config.set_main_option("sqlalchemy.url", get_sqlalchemy_database_url(get_settings().DATABASE_URL))

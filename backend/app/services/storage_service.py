@@ -14,7 +14,6 @@ from app.services.s3_service import (
     put_bytes_to_s3,
 )
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -65,10 +64,7 @@ class StorageService:
     ) -> StoredFile:
         original_name, data = await self.read_validated_upload(upload)
 
-        key = (
-            f"user_{user_id}/application_{application_id}/"
-            f"{uuid.uuid4().hex}_{original_name}"
-        )
+        key = f"user_{user_id}/application_{application_id}/{uuid.uuid4().hex}_{original_name}"
 
         if self.backend == "s3":
             return self._save_to_s3(key, original_name, data, upload.content_type)
@@ -118,7 +114,9 @@ class StorageService:
             raise HTTPException(status_code=404, detail="Stored file not found")
         return target.read_text(encoding="utf-8", errors="replace")
 
-    def generate_download_url(self, key: str, fallback_url: str | None = None, expires_in: int = 3600) -> str:
+    def generate_download_url(
+        self, key: str, fallback_url: str | None = None, expires_in: int = 3600
+    ) -> str:
         if self.backend == "s3":
-            return generate_presigned_url(key, expires_in=expires_in)
+            return str(generate_presigned_url(key, expires_in=expires_in))
         return fallback_url or f"/uploads/{key}"

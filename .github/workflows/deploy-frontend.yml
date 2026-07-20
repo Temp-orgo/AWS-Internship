@@ -60,4 +60,3 @@ jobs:
               --distribution-id "${CLOUDFRONT_DISTRIBUTION_ID}" \
               --paths "/*"
           fi
-

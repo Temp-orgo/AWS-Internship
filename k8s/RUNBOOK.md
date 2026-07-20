@@ -597,7 +597,7 @@ Windows:
 python -m py_compile backend\app\main.py backend\app\core\tracing.py
 Push-Location chat-service; npm run check; Pop-Location
 Push-Location frontend; npm run build; Pop-Location
-docker run --rm -v "${PWD}:/repo" -w /repo bash:5.2 bash -n scripts/k8s/deploy-eks.sh scripts/k8s/deploy-local.sh
+.\scripts\check-infra.ps1 -SecretsMode Staged
 git diff --check
 ```
 
@@ -607,6 +607,12 @@ macOS/Linux:
 python -m py_compile backend/app/main.py backend/app/core/tracing.py
 (cd chat-service && npm run check)
 (cd frontend && npm run build)
-bash -n scripts/k8s/deploy-eks.sh scripts/k8s/deploy-local.sh
+bash scripts/check-infra.sh --staged-secrets
 git diff --check
+```
+
+The infra gate runs Hadolint, ShellCheck, Docker Compose config validation, Kubeconform, optional Kustomize/Helm checks, actionlint, Trivy HIGH/CRITICAL scans, and Gitleaks staged-secret detection. To run it automatically before commits, enable the checked-in hook once:
+
+```bash
+git config core.hooksPath .githooks
 ```

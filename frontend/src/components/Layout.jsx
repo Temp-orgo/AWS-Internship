@@ -76,11 +76,11 @@ export function Layout() {
 
   return (
     <div className={`app-shell ${isCandidateWorkspace ? "app-shell--candidate" : "app-shell--hr"}`}>
-      <AppSidebar 
-        user={user} 
-        navItems={navItems} 
-        appLabel={appLabel} 
-        logout={logout} 
+      <AppSidebar
+        user={user}
+        navItems={navItems}
+        appLabel={appLabel}
+        logout={logout}
       />
 
       <header className="app-mobile-bar lg:hidden">
@@ -99,8 +99,8 @@ export function Layout() {
         </button>
       </header>
 
-      <MobileSidebarDrawer 
-        isOpen={isMobileNavOpen} 
+      <MobileSidebarDrawer
+        isOpen={isMobileNavOpen}
         onClose={() => setIsMobileNavOpen(false)}
         user={user}
         navItems={navItems}

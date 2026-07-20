@@ -18,7 +18,7 @@ function MobileLinkBrand({ appLabel }) {
 
 function MobileSidebarNavItem({ item, onClose }) {
   const location = useLocation();
-  const isActive = 
+  const isActive =
     (item.to === "/applications" && (location.pathname === "/applications" || /^\/applications\/\d+(\/edit)?$/.test(location.pathname))) ||
     (item.to === "/applications/ai-cv-matching" && location.pathname === item.to) ||
     (item.to === "/hr/jobs" && (location.pathname === "/hr/jobs" || /^\/hr\/jobs\/\d+/.test(location.pathname))) ||
@@ -99,7 +99,7 @@ export function MobileSidebarDrawer({ isOpen, onClose, user, navItems, appLabel,
             <X className="h-5 w-5" />
           </button>
         </div>
-        
+
         {user && (
           <div className="app-sidebar__account">
             <div className="account-avatar" aria-hidden="true">
@@ -125,7 +125,7 @@ export function MobileSidebarDrawer({ isOpen, onClose, user, navItems, appLabel,
             />
           </div>
         </form>
-        
+
         <div className="app-sidebar__scroll-area">
           <nav className="app-nav" aria-label="Workspace navigation">
             {navItems.map((item) => (

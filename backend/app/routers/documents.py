@@ -11,7 +11,6 @@ from app.dependencies import require_application_owner, require_role
 from app.services.s3_service import generate_presigned_url, put_bytes_to_s3
 from app.services.storage_service import StorageService
 
-
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["documents"])
 
@@ -253,7 +252,9 @@ def delete_document(
         raise
     except Exception as exc:
         db.rollback()
-        logger.exception("document_delete_failed user_id=%s document_id=%s", current_user.id, document_id)
+        logger.exception(
+            "document_delete_failed user_id=%s document_id=%s", current_user.id, document_id
+        )
         raise HTTPException(status_code=500, detail="Unable to delete document") from exc
 
 
@@ -278,5 +279,7 @@ def get_document_download_url(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("document_download_url_failed user_id=%s document_id=%s", current_user.id, document_id)
+        logger.exception(
+            "document_download_url_failed user_id=%s document_id=%s", current_user.id, document_id
+        )
         raise HTTPException(status_code=500, detail="Unable to generate download URL") from exc

@@ -8,7 +8,6 @@ from app.core.security import decode_access_token
 from app.db import models
 from app.db.database import get_db
 
-
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
 

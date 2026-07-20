@@ -14,6 +14,13 @@ spec:
 
     spec:
       serviceAccountName: internship-app
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       restartPolicy: Never
 
       containers:
@@ -32,3 +39,18 @@ spec:
                 secretKeyRef:
                   name: internship-secrets
                   key: DATABASE_URL
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
