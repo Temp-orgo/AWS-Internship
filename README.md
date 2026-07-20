@@ -15,6 +15,7 @@ The current architecture is centered on Kubernetes:
 ## Quick Links
 
 - Kubernetes runbook: [k8s/RUNBOOK.md](k8s/RUNBOOK.md)
+- Direct terminal runbook: [LOCAL_TERMINAL_RUNBOOK.md](LOCAL_TERMINAL_RUNBOOK.md)
 - Local Kubernetes script for Windows: [scripts/k8s/deploy-local.ps1](scripts/k8s/deploy-local.ps1)
 - Local Kubernetes script for macOS/Linux: [scripts/k8s/deploy-local.sh](scripts/k8s/deploy-local.sh)
 - EKS deploy script: [scripts/k8s/deploy-eks.sh](scripts/k8s/deploy-eks.sh)
