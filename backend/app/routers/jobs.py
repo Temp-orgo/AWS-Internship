@@ -185,4 +185,5 @@ def apply_to_job(
         .filter(models.JobApplication.id == job_application.id)
         .first()
     )
+    assert created is not None
     return serialize_job_application_detail(created)

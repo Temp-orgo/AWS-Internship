@@ -62,8 +62,9 @@ def test_upload_list_download_url_and_delete_document(client):
         stored_document = db.get(models.Document, document["id"])
         assert stored_document is not None
         assert stored_document.s3_key
+        assert stored_document.file_url is not None
         assert stored_document.file_url.startswith("/uploads/")
-        stored_path = Path(".test_uploads") / stored_document.s3_key
+        stored_path = Path(".test_uploads") / str(stored_document.s3_key)
 
     assert stored_path.exists()
 

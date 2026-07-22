@@ -110,13 +110,14 @@ def create_hr_job(
     db.add(job)
     db.commit()
     db.refresh(job)
-    job = (
+    loaded_job = (
         db.query(models.JobPosting)
         .options(joinedload(models.JobPosting.company))
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    return serialize_job_posting(job)
+    assert loaded_job is not None
+    return serialize_job_posting(loaded_job)
 
 
 @router.get("/jobs", response_model=list[schemas.JobPostingRead])
@@ -148,6 +149,7 @@ def get_hr_job(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
+    assert loaded is not None
     return serialize_job_posting(loaded)
 
 
@@ -170,6 +172,7 @@ def update_hr_job(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
+    assert refreshed is not None
     return serialize_job_posting(refreshed)
 
 
@@ -193,7 +196,7 @@ def update_hr_job_status(
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
     job = require_job_owner(job_id, db, current_user)
-    job.status = payload.status
+    setattr(job, "status", payload.status)
     db.commit()
     db.refresh(job)
     refreshed = (
@@ -202,6 +205,7 @@ def update_hr_job_status(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
+    assert refreshed is not None
     return serialize_job_posting(refreshed)
 
 
@@ -265,6 +269,7 @@ def get_hr_application_detail(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
+    assert loaded is not None
     return serialize_job_application_detail(loaded, include_candidate=True)
 
 
@@ -282,7 +287,7 @@ def update_hr_application_status(
         raise HTTPException(status_code=400, detail="HR cannot set status to withdrawn")
     application = require_hr_job_application(application_id, db, current_user)
     old_status = application.status
-    application.status = payload.status
+    setattr(application, "status", payload.status)
     db.add(
         models.ApplicationStatusHistory(
             job_application_id=application.id,
@@ -310,6 +315,7 @@ def update_hr_application_status(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
+    assert loaded is not None
     return serialize_job_application_detail(loaded, include_candidate=True)
 
 
@@ -333,6 +339,7 @@ def list_hr_application_documents(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
+    assert loaded is not None
     return [serialize_attached_document(link) for link in loaded.attached_documents]
 
 
