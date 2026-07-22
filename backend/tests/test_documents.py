@@ -10,12 +10,12 @@ def auth_headers(client, email="docs@example.edu"):
         json={
             "email": email,
             "full_name": "Document Tester",
-            "password": "password123",
+            "password": "Strong!Pass123",
         },
     )
     response = client.post(
         "/auth/login",
-        json={"email": email, "password": "password123"},
+        json={"email": email, "password": "Strong!Pass123"},
     )
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
