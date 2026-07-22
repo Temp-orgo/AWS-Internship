@@ -4,7 +4,7 @@ def register_and_login(client, *, email, role, full_name):
         json={
             "email": email,
             "full_name": full_name,
-            "password": "password123",
+            "password": "Strong!Pass123",
             "role": role,
         },
     )
@@ -12,7 +12,7 @@ def register_and_login(client, *, email, role, full_name):
 
     login_response = client.post(
         "/auth/login",
-        json={"email": email, "password": "password123"},
+        json={"email": email, "password": "Strong!Pass123"},
     )
     assert login_response.status_code == 200
     token = login_response.json()["access_token"]
