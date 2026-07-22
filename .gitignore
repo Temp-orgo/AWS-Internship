@@ -1,6 +1,9 @@
 .env
+ai_service/.env
 __pycache__/
+**/__pycache__/
 *.py[cod]
+*.pyc
 .pytest_cache/
 .coverage
 htmlcov/
@@ -24,3 +27,11 @@ chat-service/coverage/
 chat-service/dist/
 k8s/app/secret.local.yaml
 .idea/
+
+# Local Qwen AI files
+.venv-qwen/
+models/
+ai_service/evaluation/results/
+backend/.venv/
+backend/*.db
+.gemini/

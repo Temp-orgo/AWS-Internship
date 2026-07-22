@@ -65,6 +65,11 @@ def serialize_job_posting(job: models.JobPosting) -> dict:
         "created_at": job.created_at,
         "updated_at": job.updated_at,
         "company": serialize_company_summary(job.company),
+        "ai_parse_status": job.ai_parse_status,
+        "ai_parsed_profile": job.ai_parsed_profile,
+        "ai_parse_error": job.ai_parse_error,
+        "ai_parsed_at": job.ai_parsed_at,
+        "ai_parse_revision": job.ai_parse_revision,
     }
 
 
@@ -153,4 +158,9 @@ def serialize_job_application_detail(
     }
     if include_candidate:
         payload["candidate"] = serialize_candidate_summary(job_application.candidate_user)
+        payload["ai_cv_parse_status"] = job_application.ai_cv_parse_status
+        payload["ai_cv_parsed_profile"] = job_application.ai_cv_parsed_profile
+        payload["ai_cv_parse_error"] = job_application.ai_cv_parse_error
+        payload["ai_cv_parsed_at"] = job_application.ai_cv_parsed_at
+        payload["ai_cv_parse_revision"] = job_application.ai_cv_parse_revision
     return payload

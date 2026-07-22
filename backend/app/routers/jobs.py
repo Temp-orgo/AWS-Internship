@@ -8,6 +8,7 @@ from app.routers.platform_helpers import (
     serialize_job_application_detail,
     serialize_job_posting,
 )
+from app.services.cv_parser_task import background_parse_cv
 
 router = APIRouter(tags=["jobs"])
 
@@ -88,6 +89,8 @@ def get_job(job_id: int, db: Session = Depends(get_db)):
     return serialize_job_posting(job)
 
 
+from fastapi import BackgroundTasks
+
 @router.post(
     "/jobs/{job_id}/apply",
     response_model=schemas.JobApplicationDetailRead,
@@ -96,6 +99,7 @@ def get_job(job_id: int, db: Session = Depends(get_db)):
 def apply_to_job(
     job_id: int,
     payload: schemas.JobApplicationCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
@@ -163,7 +167,19 @@ def apply_to_job(
             note="Candidate submitted the application.",
         )
     )
+
+    # 4. Schedule AI CV Parsing
+    job_application.ai_cv_parse_status = "pending"
+    job_application.ai_cv_parse_revision += 1
+
     db.commit()
+
+    from fastapi import BackgroundTasks
+    background_tasks.add_task(
+        background_parse_cv,
+        job_application.id,
+        job_application.ai_cv_parse_revision
+    )
 
     created = (
         db.query(models.JobApplication)

@@ -6,3 +6,4 @@
 *.py text eol=lf
 *.js text eol=lf
 *.mjs text eol=lf
+requirements-qwen.txt text eol=lf diff
