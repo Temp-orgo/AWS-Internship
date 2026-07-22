@@ -1,0 +1,54 @@
+name: Infra Checks
+
+on:
+  pull_request:
+    paths:
+      - "**/Dockerfile"
+      - "**/*.Dockerfile"
+      - "**/*.sh"
+      - ".github/workflows/**"
+      - ".githooks/**"
+      - "docker-compose*.yml"
+      - "docker-compose*.yaml"
+      - "k8s/**"
+      - "scripts/check-infra.*"
+  push:
+    branches:
+      - main
+      - feature/**
+      - codex/**
+    paths:
+      - "**/Dockerfile"
+      - "**/*.Dockerfile"
+      - "**/*.sh"
+      - ".github/workflows/**"
+      - ".githooks/**"
+      - "docker-compose*.yml"
+      - "docker-compose*.yaml"
+      - "k8s/**"
+      - "scripts/check-infra.*"
+
+permissions:
+  contents: read
+
+jobs:
+  infra:
+    name: Lint And Scan Infrastructure
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute Gitleaks diff range
+        id: gitleaks
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: bash scripts/ci/compute-gitleaks-range.sh
+
+      - name: Run infra checks
+        env:
+          GITLEAKS_DIFF_RANGE: ${{ steps.gitleaks.outputs.range }}
+        run: bash scripts/check-infra.sh --git-diff-secrets
