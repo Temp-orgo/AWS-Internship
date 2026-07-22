@@ -61,4 +61,4 @@ jobs:
       - name: Build, push and deploy
         env:
           ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
-        run: bash scripts/ci/deploy-eks-pipeline.sh
+        run: bash scripts/deploy-eks-pipeline.sh
