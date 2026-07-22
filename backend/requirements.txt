@@ -13,3 +13,5 @@ boto3==1.35.90
 scikit-learn==1.6.0
 pytest==8.3.4
 httpx==0.28.1
+ruff>=0.8.0
+mypy>=1.14.0
