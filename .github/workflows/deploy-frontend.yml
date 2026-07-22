@@ -18,9 +18,6 @@ jobs:
     name: Build And Publish Static Frontend
     runs-on: ubuntu-latest
     environment: production
-    defaults:
-      run:
-        working-directory: frontend
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
       FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
@@ -38,25 +35,11 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build frontend
-        run: npm run build
-
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Publish to S3
-        run: aws s3 sync dist "s3://${FRONTEND_BUCKET}" --delete
-
-      - name: Invalidate CloudFront
-        run: |
-          if [ -n "${CLOUDFRONT_DISTRIBUTION_ID}" ]; then
-            aws cloudfront create-invalidation \
-              --distribution-id "${CLOUDFRONT_DISTRIBUTION_ID}" \
-              --paths "/*"
-          fi
+      - name: Build and deploy frontend
+        run: bash scripts/ci/deploy-frontend.sh

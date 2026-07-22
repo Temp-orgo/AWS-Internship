@@ -32,9 +32,6 @@ jobs:
           - ubuntu-latest
           - windows-latest
           - macos-latest
-    defaults:
-      run:
-        working-directory: backend
     env:
       PYTHONPATH: ${{ github.workspace }}/backend
       MYPYPATH: ${{ github.workspace }}/backend
@@ -53,20 +50,8 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install backend dependencies
-        run: python -m pip install -r requirements.txt
-
-      - name: Check backend formatting
-        run: python -m ruff format --check .
-
-      - name: Lint backend
-        run: python -m ruff check .
-
-      - name: Type check backend
-        run: python -m mypy app tests
-
-      - name: Test backend
-        run: python -m pytest
+      - name: Run backend checks
+        run: bash scripts/ci/backend.sh
 
   chat-service:
     name: chat-service (${{ matrix.os }})
@@ -79,9 +64,6 @@ jobs:
           - ubuntu-latest
           - windows-latest
           - macos-latest
-    defaults:
-      run:
-        working-directory: chat-service
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -93,20 +75,8 @@ jobs:
           cache: npm
           cache-dependency-path: chat-service/package-lock.json
 
-      - name: Install chat dependencies
-        run: npm ci
-
-      - name: Check chat syntax
-        run: npm run check
-
-      - name: Lint chat service
-        run: npm run lint
-
-      - name: Check chat formatting
-        run: npm run format:check
-
-      - name: Test chat service
-        run: npm run test:ci
+      - name: Run chat-service checks
+        run: bash scripts/ci/chat-service.sh
 
   repository-quality:
     name: repository-quality
@@ -121,15 +91,13 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install repository quality tools
-        run: python -m pip install PyYAML==6.0.3 pre-commit==4.6.0
-
       - name: Run repository quality checks
-        run: python scripts/ci/repository_quality.py
-
-      - name: Run pre-commit hooks
-        if: ${{ hashFiles('.pre-commit-config.yaml') != '' }}
-        run: python -m pre_commit run --all-files --show-diff-on-failure
+        run: |
+          python -m pip install PyYAML==6.0.3 pre-commit==4.6.0
+          python scripts/ci/repository_quality.py
+          if [ -f .pre-commit-config.yaml ]; then
+            python -m pre_commit run --all-files --show-diff-on-failure
+          fi
 
   infrastructure:
     name: infrastructure
@@ -154,36 +122,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Build and start Compose stack
-        run: docker compose up -d --build
+      - name: Run smoke test
+        run: bash scripts/ci/smoke-test.sh
 
-      - name: Wait for service health
-        run: >
-          python scripts/ci/wait_for_http.py
-          --timeout 180
-          --interval 5
-          http://127.0.0.1:8001/health/live
-          http://127.0.0.1:8001/health/ready
-          http://127.0.0.1:3000/health/live
-          http://127.0.0.1:3000/health/ready
-
-      - name: Collect Compose diagnostics
-        if: failure()
-        env:
-          COMPOSE_DIAGNOSTICS_DIR: ${{ runner.temp }}/compose-diagnostics
-        run: python scripts/ci/collect_compose_logs.py
-
-      - name: Upload Compose diagnostics
+      - name: Collect and upload Compose diagnostics
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: compose-diagnostics
           path: ${{ runner.temp }}/compose-diagnostics
           if-no-files-found: ignore
-
-      - name: Stop Compose stack
-        if: always()
-        run: docker compose down -v --remove-orphans
 
   security:
     name: security
