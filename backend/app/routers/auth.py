@@ -13,10 +13,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def _form_text(value: object) -> str:
-    return value if isinstance(value, str) else ""
-
-
 @router.post("/register", response_model=schemas.UserRead, status_code=status.HTTP_201_CREATED)
 def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
     existing_user = db.query(models.User).filter(models.User.email == payload.email).first()
@@ -45,8 +41,8 @@ async def parse_login_request(request: Request) -> schemas.LoginRequest:
         ):
             form = await request.form()
             return schemas.LoginRequest(
-                email=_form_text(form.get("username", "")),
-                password=_form_text(form.get("password", "")),
+                email=str(form.get("username", "")),
+                password=str(form.get("password", "")),
             )
         return schemas.LoginRequest.model_validate(await request.json())
     except (ValidationError, ValueError) as exc:
@@ -57,13 +53,13 @@ async def parse_login_request(request: Request) -> schemas.LoginRequest:
 async def login(request: Request, db: Session = Depends(get_db)):
     payload = await parse_login_request(request)
     user = db.query(models.User).filter(models.User.email == payload.email).first()
-    if not user or not verify_password(payload.password, user.hashed_password):
+    if not user or not verify_password(payload.password, str(user.hashed_password)):
         logger.warning("login_failed email=%s", payload.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
         )
-    token = create_access_token(user.id)
+    token = create_access_token(int(user.id))
     logger.info("login_success user_id=%s email=%s", user.id, user.email)
     return {"access_token": token, "token_type": "bearer", "user": user}
 

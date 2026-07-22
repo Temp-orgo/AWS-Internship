@@ -26,7 +26,7 @@ def analyze_application(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    application = get_owned_application(db, application_id, current_user.id)
+    application = get_owned_application(db, application_id, int(current_user.id))
     cv_text = payload.cv_text
 
     if payload.document_id:
@@ -43,18 +43,19 @@ def analyze_application(
             raise HTTPException(status_code=404, detail="CV document not found")
         if document.document_type != "CV" or Path(document.file_name).suffix.lower() != ".txt":
             raise HTTPException(
-                status_code=400, detail="Only uploaded .txt CV documents can be analyzed"
+                status_code=400,
+                detail="Only uploaded .txt CV documents can be analyzed",
             )
-        cv_text = StorageService().read_text_file(document.s3_key)
+        cv_text = StorageService().read_text_file(str(document.s3_key))
 
     if not cv_text:
         raise HTTPException(status_code=400, detail="CV text is required")
 
     result = analyze_match(
         cv_text=cv_text,
-        job_description=application.job_description,
-        company_name=application.company_name,
-        position_title=application.position_title,
+        job_description=str(application.job_description),
+        company_name=str(application.company_name),
+        position_title=str(application.position_title),
     )
     analysis = models.AIAnalysisResult(
         application_id=application_id,
@@ -80,7 +81,7 @@ def get_latest_ai_result(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    get_owned_application(db, application_id, current_user.id)
+    get_owned_application(db, application_id, int(current_user.id))
     result = (
         db.query(models.AIAnalysisResult)
         .filter(models.AIAnalysisResult.application_id == application_id)
@@ -103,7 +104,7 @@ def create_interview_questions(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    application = get_owned_application(db, application_id, current_user.id)
+    application = get_owned_application(db, application_id, int(current_user.id))
     latest_result = (
         db.query(models.AIAnalysisResult)
         .filter(models.AIAnalysisResult.application_id == application_id)
@@ -111,8 +112,10 @@ def create_interview_questions(
         .first()
     )
     generated = generate_interview_questions(
-        application.job_description,
-        missing_skills=latest_result.missing_skills if latest_result else None,
+        str(application.job_description),
+        missing_skills=list(latest_result.missing_skills)
+        if latest_result and latest_result.missing_skills
+        else None,
         count=count,
     )
     questions = [

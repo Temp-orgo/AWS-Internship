@@ -4,7 +4,10 @@ from sqlalchemy.orm import Session, joinedload
 from app.db import models, schemas
 from app.db.database import get_db
 from app.dependencies import require_role
-from app.routers.platform_helpers import serialize_job_application_detail, serialize_job_posting
+from app.routers.platform_helpers import (
+    serialize_job_application_detail,
+    serialize_job_posting,
+)
 
 router = APIRouter(tags=["jobs"])
 
@@ -174,6 +177,5 @@ def apply_to_job(
         .filter(models.JobApplication.id == job_application.id)
         .first()
     )
-    if created is None:
-        raise HTTPException(status_code=404, detail="Job application not found")
+    assert created is not None
     return serialize_job_application_detail(created)

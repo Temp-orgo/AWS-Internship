@@ -105,8 +105,7 @@ def create_hr_job(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    if loaded_job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+    assert loaded_job is not None
     return serialize_job_posting(loaded_job)
 
 
@@ -139,8 +138,7 @@ def get_hr_job(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    if loaded is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+    assert loaded is not None
     return serialize_job_posting(loaded)
 
 
@@ -163,8 +161,7 @@ def update_hr_job(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    if refreshed is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+    assert refreshed is not None
     return serialize_job_posting(refreshed)
 
 
@@ -197,8 +194,7 @@ def update_hr_job_status(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    if refreshed is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+    assert refreshed is not None
     return serialize_job_posting(refreshed)
 
 
@@ -256,13 +252,13 @@ def get_hr_application_detail(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    if loaded is None:
-        raise HTTPException(status_code=404, detail="Application not found")
+    assert loaded is not None
     return serialize_job_application_detail(loaded, include_candidate=True)
 
 
 @router.patch(
-    "/applications/{application_id}/status", response_model=schemas.HRJobApplicationDetailRead
+    "/applications/{application_id}/status",
+    response_model=schemas.HRJobApplicationDetailRead,
 )
 def update_hr_application_status(
     application_id: int,
@@ -300,13 +296,13 @@ def update_hr_application_status(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    if loaded is None:
-        raise HTTPException(status_code=404, detail="Application not found")
+    assert loaded is not None
     return serialize_job_application_detail(loaded, include_candidate=True)
 
 
 @router.get(
-    "/applications/{application_id}/documents", response_model=list[schemas.AttachedDocumentRead]
+    "/applications/{application_id}/documents",
+    response_model=list[schemas.AttachedDocumentRead],
 )
 def list_hr_application_documents(
     application_id: int,
@@ -324,8 +320,7 @@ def list_hr_application_documents(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    if loaded is None:
-        raise HTTPException(status_code=404, detail="Application not found")
+    assert loaded is not None
     return [serialize_attached_document(link) for link in loaded.attached_documents]
 
 
@@ -341,7 +336,10 @@ def get_hr_document_download_url(
             models.JobApplication,
             models.JobApplicationDocument.job_application_id == models.JobApplication.id,
         )
-        .join(models.JobPosting, models.JobApplication.job_posting_id == models.JobPosting.id)
+        .join(
+            models.JobPosting,
+            models.JobApplication.job_posting_id == models.JobPosting.id,
+        )
         .join(models.Company, models.JobPosting.company_id == models.Company.id)
         .options(joinedload(models.JobApplicationDocument.document))
         .filter(

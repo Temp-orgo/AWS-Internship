@@ -10,12 +10,12 @@ def auth_headers(client, email="docs@example.edu"):
         json={
             "email": email,
             "full_name": "Document Tester",
-            "password": "password123",
+            "password": "Strong!Pass123",
         },
     )
     response = client.post(
         "/auth/login",
-        json={"email": email, "password": "password123"},
+        json={"email": email, "password": "Strong!Pass123"},
     )
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
@@ -60,8 +60,9 @@ def test_upload_list_download_url_and_delete_document(client):
         stored_document = db.get(models.Document, document["id"])
         assert stored_document is not None
         assert stored_document.s3_key
+        assert stored_document.file_url is not None
         assert stored_document.file_url.startswith("/uploads/")
-        stored_path = Path(".test_uploads") / stored_document.s3_key
+        stored_path = Path(".test_uploads") / str(stored_document.s3_key)
 
     assert stored_path.exists()
 

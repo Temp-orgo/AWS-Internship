@@ -146,15 +146,22 @@ def run() -> None:
         )
         if existing_apps < 50:
             print("Creating Internship Applications...")
-            statuses = ["Saved", "Applied", "Interview", "Offer", "Rejected", "Accepted"]
+            statuses = [
+                "Saved",
+                "Applied",
+                "Interview",
+                "Offer",
+                "Rejected",
+                "Accepted",
+            ]
             for i in range(50 - existing_apps):
                 app = InternshipApplication(
                     user_id=candidate.id,
                     company_name=random.choice(companies),
                     position_title=f"{random.choice(titles)} #{i}",
                     job_description=(
-                        "Standard software engineering role focusing on backend systems "
-                        "and API design."
+                        "Standard software engineering role focusing on "
+                        "backend systems and API design."
                     ),
                     application_status=random.choice(statuses),
                     deadline=datetime.now().date() + timedelta(days=random.randint(5, 60)),

@@ -13,11 +13,6 @@ boto3==1.35.90
 scikit-learn==1.6.0
 pytest==8.3.4
 httpx==0.28.1
-prometheus-client==0.25.0
-opentelemetry-api==1.44.0
-opentelemetry-sdk==1.44.0
-opentelemetry-exporter-otlp-proto-grpc==1.44.0
-opentelemetry-instrumentation-fastapi==0.65b0
-ruff==0.15.22
-mypy==2.3.0
-pytest-cov==7.1.0
+ruff>=0.8.0
+mypy>=1.14.0
+pytest-cov>=6.0.0

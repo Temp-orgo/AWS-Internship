@@ -55,7 +55,7 @@ def list_candidate_documents(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    return _candidate_document_query(db, current_user.id).all()
+    return _candidate_document_query(db, int(current_user.id)).all()
 
 
 @router.get("/dashboard", response_model=schemas.CandidateDashboardRead)
@@ -79,7 +79,7 @@ def candidate_dashboard(
         .order_by(models.JobApplication.submitted_at.desc())
         .all()
     )
-    recent_documents = _candidate_document_query(db, current_user.id).limit(5).all()
+    recent_documents = _candidate_document_query(db, int(current_user.id)).limit(5).all()
 
     upcoming_deadlines: list[dict] = []
     today = date.today()
@@ -96,12 +96,13 @@ def candidate_dashboard(
     for job_application in job_applications:
         deadline = job_application.job_posting.deadline
         if deadline and deadline >= today:
-            company_name = job_application.job_posting.company.name
-            posting_title = job_application.job_posting.title
             upcoming_deadlines.append(
                 {
                     "type": "job",
-                    "label": f"{company_name} - {posting_title}",
+                    "label": (
+                        f"{job_application.job_posting.company.name} "
+                        f"- {job_application.job_posting.title}"
+                    ),
                     "deadline": deadline,
                     "status": job_application.status,
                 }
@@ -137,7 +138,10 @@ def list_candidate_job_applications(
     return [serialize_job_application_summary(application) for application in applications]
 
 
-@router.get("/job-applications/{application_id}", response_model=schemas.JobApplicationDetailRead)
+@router.get(
+    "/job-applications/{application_id}",
+    response_model=schemas.JobApplicationDetailRead,
+)
 def get_candidate_job_application(
     application_id: int,
     db: Session = Depends(get_db),
@@ -165,7 +169,8 @@ def get_candidate_job_application(
 
 
 @router.patch(
-    "/job-applications/{application_id}/withdraw", response_model=schemas.JobApplicationDetailRead
+    "/job-applications/{application_id}/withdraw",
+    response_model=schemas.JobApplicationDetailRead,
 )
 def withdraw_candidate_job_application(
     application_id: int,
@@ -217,6 +222,5 @@ def withdraw_candidate_job_application(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    if refreshed is None:
-        raise HTTPException(status_code=404, detail="Application not found")
+    assert refreshed is not None
     return serialize_job_application_detail(refreshed)

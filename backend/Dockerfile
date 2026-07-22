@@ -5,21 +5,18 @@ ENV PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-RUN addgroup --system app \
-    && adduser --system --ingroup app --home /app app
-
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY --chown=app:app app ./app
-COPY --chown=app:app alembic ./alembic
-COPY --chown=app:app alembic.ini .
+COPY app ./app
+COPY alembic ./alembic
+COPY alembic.ini .
 
-RUN mkdir -p uploads \
-    && chown -R app:app /app
+RUN mkdir -p uploads && \
+    useradd -m -s /bin/bash appuser && \
+    chown -R appuser:appuser /app
 
+USER appuser
 EXPOSE 8000
-
-USER app
 
 CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]

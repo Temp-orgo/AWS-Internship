@@ -136,7 +136,11 @@ class CandidateProfile(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(
-        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
     )
     full_name = Column(String(255), nullable=True)
     university = Column(String(255), nullable=True)
@@ -164,7 +168,11 @@ class Company(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     owner_user_id = Column(
-        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
     )
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
@@ -191,7 +199,10 @@ class JobPosting(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     company_id = Column(
-        Integer, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer,
+        ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     created_by_user_id = Column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
@@ -228,13 +239,18 @@ class JobApplication(Base):
     __tablename__ = "job_applications"
     __table_args__ = (
         UniqueConstraint(
-            "job_posting_id", "candidate_user_id", name="uq_job_applications_job_candidate"
+            "job_posting_id",
+            "candidate_user_id",
+            name="uq_job_applications_job_candidate",
         ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     job_posting_id = Column(
-        Integer, ForeignKey("job_postings.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer,
+        ForeignKey("job_postings.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     candidate_user_id = Column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
@@ -271,7 +287,9 @@ class JobApplicationDocument(Base):
     __tablename__ = "job_application_documents"
     __table_args__ = (
         UniqueConstraint(
-            "job_application_id", "document_id", name="uq_job_application_documents_attachment"
+            "job_application_id",
+            "document_id",
+            name="uq_job_application_documents_attachment",
         ),
     )
 
@@ -283,7 +301,10 @@ class JobApplicationDocument(Base):
         index=True,
     )
     document_id = Column(
-        Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer,
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     document_type = Column(String(50), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

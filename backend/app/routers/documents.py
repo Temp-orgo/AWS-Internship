@@ -106,7 +106,7 @@ async def create_document_record(
     storage = StorageService()
     stored = None
     try:
-        stored = await storage.save_file(file, current_user.id, application_id)
+        stored = await storage.save_file(file, int(current_user.id), application_id)
         document = models.Document(
             user_id=current_user.id,
             application_id=application_id,
@@ -210,14 +210,17 @@ async def upload_candidate_document(
     return await create_document_record(
         db,
         current_user,
-        application.id,
+        int(application.id),
         document_type,
         file,
         source="candidate_direct_upload",
     )
 
 
-@router.get("/applications/{application_id}/documents", response_model=list[schemas.DocumentRead])
+@router.get(
+    "/applications/{application_id}/documents",
+    response_model=list[schemas.DocumentRead],
+)
 def list_documents(
     application_id: int,
     db: Session = Depends(get_db),
@@ -243,7 +246,7 @@ def delete_document(
 ):
     document = get_document_for_user(db, document_id, current_user)
     try:
-        StorageService().delete_file(document.s3_key)
+        StorageService().delete_file(str(document.s3_key))
         db.delete(document)
         db.commit()
         logger.info("document_deleted user_id=%s document_id=%s", current_user.id, document_id)
@@ -253,7 +256,9 @@ def delete_document(
     except Exception as exc:
         db.rollback()
         logger.exception(
-            "document_delete_failed user_id=%s document_id=%s", current_user.id, document_id
+            "document_delete_failed user_id=%s document_id=%s",
+            current_user.id,
+            document_id,
         )
         raise HTTPException(status_code=500, detail="Unable to delete document") from exc
 
@@ -268,8 +273,8 @@ def get_document_download_url(
 
     try:
         download_url = StorageService().generate_download_url(
-            document.s3_key,
-            fallback_url=document.file_url,
+            str(document.s3_key),
+            fallback_url=str(document.file_url) if document.file_url else None,
         )
         return {
             "document_id": document.id,
@@ -280,6 +285,8 @@ def get_document_download_url(
         raise
     except Exception as exc:
         logger.exception(
-            "document_download_url_failed user_id=%s document_id=%s", current_user.id, document_id
+            "document_download_url_failed user_id=%s document_id=%s",
+            current_user.id,
+            document_id,
         )
         raise HTTPException(status_code=500, detail="Unable to generate download URL") from exc

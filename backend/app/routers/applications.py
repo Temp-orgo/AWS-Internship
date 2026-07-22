@@ -20,7 +20,7 @@ DIRECT_DOCUMENTS_DESCRIPTION = (
 
 
 def is_direct_documents_application(application: models.InternshipApplication) -> bool:
-    return (
+    return bool(
         application.company_name == DIRECT_DOCUMENTS_COMPANY
         and application.position_title == DIRECT_DOCUMENTS_POSITION
         and application.job_description == DIRECT_DOCUMENTS_DESCRIPTION
@@ -71,7 +71,11 @@ def create_application(
     db.add(application)
     db.commit()
     db.refresh(application)
-    logger.info("application_created user_id=%s application_id=%s", current_user.id, application.id)
+    logger.info(
+        "application_created user_id=%s application_id=%s",
+        current_user.id,
+        application.id,
+    )
     return application
 
 
@@ -81,7 +85,7 @@ def get_application(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    return get_owned_application(db, application_id, current_user.id)
+    return get_owned_application(db, application_id, int(current_user.id))
 
 
 @router.put("/{application_id}", response_model=schemas.ApplicationRead)
@@ -91,7 +95,7 @@ def update_application(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    application = get_owned_application(db, application_id, current_user.id)
+    application = get_owned_application(db, application_id, int(current_user.id))
     if is_direct_documents_application(application):
         raise HTTPException(status_code=400, detail="Personal Documents cannot be edited")
     updates = payload.model_dump(exclude_unset=True)
@@ -99,7 +103,11 @@ def update_application(
         setattr(application, field, value)
     db.commit()
     db.refresh(application)
-    logger.info("application_updated user_id=%s application_id=%s", current_user.id, application.id)
+    logger.info(
+        "application_updated user_id=%s application_id=%s",
+        current_user.id,
+        application.id,
+    )
     return application
 
 
@@ -109,7 +117,7 @@ def delete_application(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    application = get_owned_application(db, application_id, current_user.id)
+    application = get_owned_application(db, application_id, int(current_user.id))
     if is_direct_documents_application(application):
         raise HTTPException(status_code=400, detail="Personal Documents cannot be deleted")
     storage = StorageService()
@@ -117,5 +125,9 @@ def delete_application(
         storage.delete_file(document.s3_key)
     db.delete(application)
     db.commit()
-    logger.info("application_deleted user_id=%s application_id=%s", current_user.id, application_id)
+    logger.info(
+        "application_deleted user_id=%s application_id=%s",
+        current_user.id,
+        application_id,
+    )
     return {"message": "Application deleted"}

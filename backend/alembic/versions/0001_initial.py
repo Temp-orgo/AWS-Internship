@@ -24,7 +24,10 @@ def upgrade() -> None:
         sa.Column("hashed_password", sa.String(length=255), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
         ),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -42,16 +45,25 @@ def upgrade() -> None:
         sa.Column("deadline", sa.Date(), nullable=True),
         sa.Column("notes", sa.Text(), nullable=True),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
         ),
         sa.Column(
-            "updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
         ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        op.f("ix_internship_applications_id"), "internship_applications", ["id"], unique=False
+        op.f("ix_internship_applications_id"),
+        "internship_applications",
+        ["id"],
+        unique=False,
     )
     op.create_index(
         op.f("ix_internship_applications_user_id"),
@@ -70,7 +82,10 @@ def upgrade() -> None:
         sa.Column("file_url", sa.Text(), nullable=False),
         sa.Column("s3_key", sa.Text(), nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
         ),
         sa.ForeignKeyConstraint(
             ["application_id"], ["internship_applications.id"], ondelete="CASCADE"
@@ -79,7 +94,10 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        op.f("ix_documents_application_id"), "documents", ["application_id"], unique=False
+        op.f("ix_documents_application_id"),
+        "documents",
+        ["application_id"],
+        unique=False,
     )
     op.create_index(op.f("ix_documents_id"), "documents", ["id"], unique=False)
     op.create_index(op.f("ix_documents_user_id"), "documents", ["user_id"], unique=False)
@@ -96,7 +114,10 @@ def upgrade() -> None:
         sa.Column("suggested_improvements", sa.JSON(), nullable=False),
         sa.Column("cover_letter", sa.Text(), nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
         ),
         sa.ForeignKeyConstraint(
             ["application_id"], ["internship_applications.id"], ondelete="CASCADE"
@@ -118,7 +139,10 @@ def upgrade() -> None:
         sa.Column("question", sa.Text(), nullable=False),
         sa.Column("answer_hint", sa.Text(), nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
         ),
         sa.ForeignKeyConstraint(
             ["application_id"], ["internship_applications.id"], ondelete="CASCADE"
