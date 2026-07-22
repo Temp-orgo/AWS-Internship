@@ -3,7 +3,9 @@ from app.services.ai_service import analyze_match, extract_skills
 
 def test_skill_extraction_and_scoring():
     cv_text = "Built Python FastAPI REST API services with PostgreSQL, Docker, Git, and AWS S3."
-    job_description = "Need Python, FastAPI, SQL, PostgreSQL, AWS, S3, Docker, and React."
+    job_description = (
+        "Need Python, FastAPI, SQL, PostgreSQL, AWS, S3, Docker, and React."
+    )
 
     result = analyze_match(cv_text, job_description, "CloudCo", "Backend Intern")
 

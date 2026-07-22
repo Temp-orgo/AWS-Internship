@@ -4,7 +4,11 @@ from sqlalchemy.orm import Session, joinedload
 from app.db import models, schemas
 from app.db.database import get_db
 from app.dependencies import require_role
-from app.routers.platform_helpers import serialize_job_application_detail, serialize_job_posting
+from app.routers.platform_helpers import (
+    serialize_job_application_detail,
+    serialize_job_posting,
+)
+
 
 router = APIRouter(tags=["jobs"])
 
@@ -46,7 +50,8 @@ def list_jobs(
         raise HTTPException(
             status_code=400,
             detail=(
-                f"employment_type must be one of: {', '.join(schemas.JOB_EMPLOYMENT_TYPE_VALUES)}"
+                "employment_type must be one of: "
+                f"{', '.join(schemas.JOB_EMPLOYMENT_TYPE_VALUES)}"
             ),
         )
 
@@ -105,7 +110,9 @@ def apply_to_job(
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.status != "published":
-        raise HTTPException(status_code=400, detail="This job is not accepting applications")
+        raise HTTPException(
+            status_code=400, detail="This job is not accepting applications"
+        )
 
     existing = (
         db.query(models.JobApplication)
@@ -116,7 +123,9 @@ def apply_to_job(
         .first()
     )
     if existing:
-        raise HTTPException(status_code=400, detail="You have already applied to this job")
+        raise HTTPException(
+            status_code=400, detail="You have already applied to this job"
+        )
 
     documents = (
         db.query(models.Document)
@@ -165,7 +174,9 @@ def apply_to_job(
     created = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.attached_documents).joinedload(
                 models.JobApplicationDocument.document
             ),
@@ -174,6 +185,4 @@ def apply_to_job(
         .filter(models.JobApplication.id == job_application.id)
         .first()
     )
-    if created is None:
-        raise HTTPException(status_code=404, detail="Job application not found")
     return serialize_job_application_detail(created)

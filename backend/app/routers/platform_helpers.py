@@ -3,9 +3,13 @@ from sqlalchemy.orm import Session
 from app.db import models
 
 
-def get_or_create_candidate_profile(db: Session, user: models.User) -> models.CandidateProfile:
+def get_or_create_candidate_profile(
+    db: Session, user: models.User
+) -> models.CandidateProfile:
     profile = (
-        db.query(models.CandidateProfile).filter(models.CandidateProfile.user_id == user.id).first()
+        db.query(models.CandidateProfile)
+        .filter(models.CandidateProfile.user_id == user.id)
+        .first()
     )
     if profile:
         return profile
@@ -145,12 +149,15 @@ def serialize_job_application_detail(
         "updated_at": job_application.updated_at,
         "job_posting": serialize_job_posting(job_application.job_posting),
         "attached_documents": [
-            serialize_attached_document(link) for link in job_application.attached_documents
+            serialize_attached_document(link)
+            for link in job_application.attached_documents
         ],
         "status_history": [
             serialize_status_history(item) for item in job_application.status_history
         ],
     }
     if include_candidate:
-        payload["candidate"] = serialize_candidate_summary(job_application.candidate_user)
+        payload["candidate"] = serialize_candidate_summary(
+            job_application.candidate_user
+        )
     return payload

@@ -56,7 +56,10 @@ class Settings(BaseSettings):
 
     @property
     def allowed_upload_extensions(self) -> list[str]:
-        return [extension.lower() for extension in self._parse_list(self.ALLOWED_UPLOAD_EXTENSIONS)]
+        return [
+            extension.lower()
+            for extension in self._parse_list(self.ALLOWED_UPLOAD_EXTENSIONS)
+        ]
 
     @property
     def max_upload_bytes(self) -> int:

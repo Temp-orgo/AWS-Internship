@@ -1,11 +1,26 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.core.password_validation import validate_password_complexity
 
-APPLICATION_STATUS_VALUES = ["Saved", "Applied", "Interview", "Offer", "Rejected", "Accepted"]
+
+APPLICATION_STATUS_VALUES = [
+    "Saved",
+    "Applied",
+    "Interview",
+    "Offer",
+    "Rejected",
+    "Accepted",
+]
 DOCUMENT_TYPE_VALUES = ["CV", "Transcript", "Certificate", "Other"]
 USER_ROLE_VALUES = ["candidate", "hr", "admin"]
 JOB_POSTING_STATUS_VALUES = ["draft", "published", "closed"]
@@ -22,7 +37,9 @@ JOB_APPLICATION_STATUS_VALUES = [
     "withdrawn",
 ]
 
-ApplicationStatus = Literal["Saved", "Applied", "Interview", "Offer", "Rejected", "Accepted"]
+ApplicationStatus = Literal[
+    "Saved", "Applied", "Interview", "Offer", "Rejected", "Accepted"
+]
 DocumentType = Literal["CV", "Transcript", "Certificate", "Other"]
 UserRole = Literal["candidate", "hr", "admin"]
 JobPostingStatus = Literal["draft", "published", "closed"]

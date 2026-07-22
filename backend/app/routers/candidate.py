@@ -1,16 +1,17 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import models, schemas
 from app.db.database import get_db
-from app.dependencies import require_role
+from app.dependencies import require_candidate_job_application, require_role
 from app.routers.platform_helpers import (
     get_or_create_candidate_profile,
     serialize_job_application_detail,
     serialize_job_application_summary,
 )
+
 
 router = APIRouter(prefix="/candidate", tags=["candidate"])
 
@@ -72,7 +73,9 @@ def candidate_dashboard(
     job_applications = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.attached_documents),
         )
         .filter(models.JobApplication.candidate_user_id == current_user.id)
@@ -96,12 +99,10 @@ def candidate_dashboard(
     for job_application in job_applications:
         deadline = job_application.job_posting.deadline
         if deadline and deadline >= today:
-            company_name = job_application.job_posting.company.name
-            posting_title = job_application.job_posting.title
             upcoming_deadlines.append(
                 {
                     "type": "job",
-                    "label": f"{company_name} - {posting_title}",
+                    "label": f"{job_application.job_posting.company.name} - {job_application.job_posting.title}",
                     "deadline": deadline,
                     "status": job_application.status,
                 }
@@ -114,7 +115,8 @@ def candidate_dashboard(
         "recent_documents": recent_documents,
         "upcoming_deadlines": upcoming_deadlines[:5],
         "recent_job_applications": [
-            serialize_job_application_summary(application) for application in job_applications[:5]
+            serialize_job_application_summary(application)
+            for application in job_applications[:5]
         ],
     }
 
@@ -127,17 +129,24 @@ def list_candidate_job_applications(
     applications = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.attached_documents),
         )
         .filter(models.JobApplication.candidate_user_id == current_user.id)
         .order_by(models.JobApplication.submitted_at.desc())
         .all()
     )
-    return [serialize_job_application_summary(application) for application in applications]
+    return [
+        serialize_job_application_summary(application) for application in applications
+    ]
 
 
-@router.get("/job-applications/{application_id}", response_model=schemas.JobApplicationDetailRead)
+@router.get(
+    "/job-applications/{application_id}",
+    response_model=schemas.JobApplicationDetailRead,
+)
 def get_candidate_job_application(
     application_id: int,
     db: Session = Depends(get_db),
@@ -146,7 +155,9 @@ def get_candidate_job_application(
     application = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.attached_documents).joinedload(
                 models.JobApplicationDocument.document
             ),
@@ -165,7 +176,8 @@ def get_candidate_job_application(
 
 
 @router.patch(
-    "/job-applications/{application_id}/withdraw", response_model=schemas.JobApplicationDetailRead
+    "/job-applications/{application_id}/withdraw",
+    response_model=schemas.JobApplicationDetailRead,
 )
 def withdraw_candidate_job_application(
     application_id: int,
@@ -175,7 +187,9 @@ def withdraw_candidate_job_application(
     application = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.attached_documents).joinedload(
                 models.JobApplicationDocument.document
             ),
@@ -191,7 +205,9 @@ def withdraw_candidate_job_application(
             status_code=403, detail="You do not have access to this job application"
         )
     if application.status in {"offered", "rejected", "withdrawn"}:
-        raise HTTPException(status_code=400, detail="This application can no longer be withdrawn")
+        raise HTTPException(
+            status_code=400, detail="This application can no longer be withdrawn"
+        )
 
     old_status = application.status
     application.status = "withdrawn"
@@ -208,7 +224,9 @@ def withdraw_candidate_job_application(
     refreshed = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.attached_documents).joinedload(
                 models.JobApplicationDocument.document
             ),
@@ -217,6 +235,4 @@ def withdraw_candidate_job_application(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    if refreshed is None:
-        raise HTTPException(status_code=404, detail="Application not found")
     return serialize_job_application_detail(refreshed)

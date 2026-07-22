@@ -11,6 +11,7 @@ from app.routers.applications import get_owned_application
 from app.services.ai_service import analyze_match, generate_interview_questions
 from app.services.storage_service import StorageService
 
+
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["ai"])
 
@@ -41,9 +42,13 @@ def analyze_application(
         )
         if not document:
             raise HTTPException(status_code=404, detail="CV document not found")
-        if document.document_type != "CV" or Path(document.file_name).suffix.lower() != ".txt":
+        if (
+            document.document_type != "CV"
+            or Path(document.file_name).suffix.lower() != ".txt"
+        ):
             raise HTTPException(
-                status_code=400, detail="Only uploaded .txt CV documents can be analyzed"
+                status_code=400,
+                detail="Only uploaded .txt CV documents can be analyzed",
             )
         cv_text = StorageService().read_text_file(document.s3_key)
 
@@ -74,7 +79,9 @@ def analyze_application(
     return analysis
 
 
-@router.get("/applications/{application_id}/ai/result", response_model=schemas.AIAnalysisRead)
+@router.get(
+    "/applications/{application_id}/ai/result", response_model=schemas.AIAnalysisRead
+)
 def get_latest_ai_result(
     application_id: int,
     db: Session = Depends(get_db),

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.db import models, schemas
 from app.db.database import get_db
 from app.dependencies import (
+    require_company_owner_or_member,
     require_hr_job_application,
     require_job_owner,
     require_role,
@@ -16,12 +17,15 @@ from app.routers.platform_helpers import (
 )
 from app.services.storage_service import StorageService
 
+
 router = APIRouter(prefix="/hr", tags=["hr"])
 
 
 def _get_hr_company_or_404(db: Session, current_user: models.User) -> models.Company:
     company = (
-        db.query(models.Company).filter(models.Company.owner_user_id == current_user.id).first()
+        db.query(models.Company)
+        .filter(models.Company.owner_user_id == current_user.id)
+        .first()
     )
     if not company:
         raise HTTPException(status_code=404, detail="Company not found")
@@ -34,7 +38,9 @@ def hr_dashboard(
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
     company = (
-        db.query(models.Company).filter(models.Company.owner_user_id == current_user.id).first()
+        db.query(models.Company)
+        .filter(models.Company.owner_user_id == current_user.id)
+        .first()
     )
     if not company:
         return {
@@ -45,7 +51,11 @@ def hr_dashboard(
             "recent_applications": [],
         }
 
-    jobs = db.query(models.JobPosting).filter(models.JobPosting.company_id == company.id).all()
+    jobs = (
+        db.query(models.JobPosting)
+        .filter(models.JobPosting.company_id == company.id)
+        .all()
+    )
     job_ids = [job.id for job in jobs]
     applications = []
     if job_ids:
@@ -84,7 +94,9 @@ def hr_dashboard(
     }
 
 
-@router.post("/jobs", response_model=schemas.JobPostingRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/jobs", response_model=schemas.JobPostingRead, status_code=status.HTTP_201_CREATED
+)
 def create_hr_job(
     payload: schemas.JobPostingCreate,
     db: Session = Depends(get_db),
@@ -99,15 +111,13 @@ def create_hr_job(
     db.add(job)
     db.commit()
     db.refresh(job)
-    loaded_job = (
+    job = (
         db.query(models.JobPosting)
         .options(joinedload(models.JobPosting.company))
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    if loaded_job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return serialize_job_posting(loaded_job)
+    return serialize_job_posting(job)
 
 
 @router.get("/jobs", response_model=list[schemas.JobPostingRead])
@@ -139,8 +149,6 @@ def get_hr_job(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    if loaded is None:
-        raise HTTPException(status_code=404, detail="Job not found")
     return serialize_job_posting(loaded)
 
 
@@ -163,8 +171,6 @@ def update_hr_job(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    if refreshed is None:
-        raise HTTPException(status_code=404, detail="Job not found")
     return serialize_job_posting(refreshed)
 
 
@@ -197,12 +203,12 @@ def update_hr_job_status(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    if refreshed is None:
-        raise HTTPException(status_code=404, detail="Job not found")
     return serialize_job_posting(refreshed)
 
 
-@router.get("/jobs/{job_id}/applications", response_model=list[schemas.HRApplicantSummaryRead])
+@router.get(
+    "/jobs/{job_id}/applications", response_model=list[schemas.HRApplicantSummaryRead]
+)
 def list_hr_job_applications(
     job_id: int,
     db: Session = Depends(get_db),
@@ -234,7 +240,9 @@ def list_hr_job_applications(
     ]
 
 
-@router.get("/applications/{application_id}", response_model=schemas.HRJobApplicationDetailRead)
+@router.get(
+    "/applications/{application_id}", response_model=schemas.HRJobApplicationDetailRead
+)
 def get_hr_application_detail(
     application_id: int,
     db: Session = Depends(get_db),
@@ -244,7 +252,9 @@ def get_hr_application_detail(
     loaded = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.candidate_user).joinedload(
                 models.User.candidate_profile
             ),
@@ -256,13 +266,12 @@ def get_hr_application_detail(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    if loaded is None:
-        raise HTTPException(status_code=404, detail="Application not found")
     return serialize_job_application_detail(loaded, include_candidate=True)
 
 
 @router.patch(
-    "/applications/{application_id}/status", response_model=schemas.HRJobApplicationDetailRead
+    "/applications/{application_id}/status",
+    response_model=schemas.HRJobApplicationDetailRead,
 )
 def update_hr_application_status(
     application_id: int,
@@ -288,7 +297,9 @@ def update_hr_application_status(
     loaded = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.candidate_user).joinedload(
                 models.User.candidate_profile
             ),
@@ -300,13 +311,12 @@ def update_hr_application_status(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    if loaded is None:
-        raise HTTPException(status_code=404, detail="Application not found")
     return serialize_job_application_detail(loaded, include_candidate=True)
 
 
 @router.get(
-    "/applications/{application_id}/documents", response_model=list[schemas.AttachedDocumentRead]
+    "/applications/{application_id}/documents",
+    response_model=list[schemas.AttachedDocumentRead],
 )
 def list_hr_application_documents(
     application_id: int,
@@ -324,12 +334,12 @@ def list_hr_application_documents(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    if loaded is None:
-        raise HTTPException(status_code=404, detail="Application not found")
     return [serialize_attached_document(link) for link in loaded.attached_documents]
 
 
-@router.get("/documents/{document_id}/download-url", response_model=schemas.DocumentDownloadUrl)
+@router.get(
+    "/documents/{document_id}/download-url", response_model=schemas.DocumentDownloadUrl
+)
 def get_hr_document_download_url(
     document_id: int,
     db: Session = Depends(get_db),
@@ -339,9 +349,13 @@ def get_hr_document_download_url(
         db.query(models.JobApplicationDocument)
         .join(
             models.JobApplication,
-            models.JobApplicationDocument.job_application_id == models.JobApplication.id,
+            models.JobApplicationDocument.job_application_id
+            == models.JobApplication.id,
         )
-        .join(models.JobPosting, models.JobApplication.job_posting_id == models.JobPosting.id)
+        .join(
+            models.JobPosting,
+            models.JobApplication.job_posting_id == models.JobPosting.id,
+        )
         .join(models.Company, models.JobPosting.company_id == models.Company.id)
         .options(joinedload(models.JobApplicationDocument.document))
         .filter(

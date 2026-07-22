@@ -38,7 +38,9 @@ def create_application(client, headers):
     return response.json()
 
 
-def upload_document(client, application_id, headers, filename="cv.txt", content=b"Python AWS S3"):
+def upload_document(
+    client, application_id, headers, filename="cv.txt", content=b"Python AWS S3"
+):
     return client.post(
         f"/applications/{application_id}/documents",
         data={"document_type": "CV"},
