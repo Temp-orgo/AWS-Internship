@@ -20,7 +20,7 @@ DIRECT_DOCUMENTS_DESCRIPTION = (
 
 
 def is_direct_documents_application(application: models.InternshipApplication) -> bool:
-    return (
+    return bool(
         application.company_name == DIRECT_DOCUMENTS_COMPANY
         and application.position_title == DIRECT_DOCUMENTS_POSITION
         and application.job_description == DIRECT_DOCUMENTS_DESCRIPTION
@@ -93,7 +93,7 @@ def get_application(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    return get_owned_application(db, application_id, current_user.id)
+    return get_owned_application(db, application_id, int(current_user.id))
 
 
 @router.put("/{application_id}", response_model=schemas.ApplicationRead)
@@ -103,7 +103,7 @@ def update_application(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    application = get_owned_application(db, application_id, current_user.id)
+    application = get_owned_application(db, application_id, int(current_user.id))
     if is_direct_documents_application(application):
         raise HTTPException(
             status_code=400, detail="Personal Documents cannot be edited"
@@ -127,7 +127,7 @@ def delete_application(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    application = get_owned_application(db, application_id, current_user.id)
+    application = get_owned_application(db, application_id, int(current_user.id))
     if is_direct_documents_application(application):
         raise HTTPException(
             status_code=400, detail="Personal Documents cannot be deleted"
