@@ -1,0 +1,313 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches:
+      - main
+      - dev
+  push:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+concurrency:
+  group: cicd-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# STAGE 1 — TEST
+# ──────────────────────────────────────────────────────────────────────────────
+jobs:
+  backend:
+    name: backend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    env:
+      PYTHONPATH: ${{ github.workspace }}/backend
+      MYPYPATH: ${{ github.workspace }}/backend
+      DATABASE_URL: sqlite:///./test.db
+      SECRET_KEY: test-secret
+      STORAGE_BACKEND: local
+      LOCAL_UPLOAD_DIR: .test_uploads
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Run backend checks
+        run: bash scripts/backend.sh
+
+  chat-service:
+    name: chat-service (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: chat-service/package-lock.json
+
+      - name: Run chat-service checks
+        run: bash scripts/chat-service.sh
+
+  frontend:
+    name: frontend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run frontend checks
+        run: bash scripts/frontend.sh
+
+  repository-quality:
+    name: repository-quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Run repository quality checks
+        run: |
+          python -m pip install PyYAML==6.0.3 pre-commit==4.6.0
+          python scripts/ci/repository_quality.py
+          if [ -f .pre-commit-config.yaml ]; then
+            python -m pre_commit run --all-files --show-diff-on-failure
+          fi
+
+  infrastructure:
+    name: infrastructure
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12
+      HADOLINT_IMAGE: hadolint/hadolint:v2.14.0
+      KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute Gitleaks diff range
+        id: gitleaks
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: bash scripts/compute-gitleaks-range.sh
+
+      - name: Validate infrastructure
+        run: python scripts/ci/infrastructure.py
+
+      - name: Run infra checks
+        env:
+          GITLEAKS_DIFF_RANGE: ${{ steps.gitleaks.outputs.range }}
+        run: bash scripts/check-infra.sh --git-diff-secrets
+
+  smoke-test:
+    name: smoke-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run smoke test
+        run: bash scripts/ci/smoke-test.sh
+
+      - name: Collect and upload Compose diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-diagnostics
+          path: ${{ runner.temp }}/compose-diagnostics
+          if-no-files-found: ignore
+
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
+      TRIVY_IMAGE: aquasec/trivy:0.72.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run security scans
+        run: python scripts/ci/security_scan.py
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # STAGE 2 — GATE
+  # ────────────────────────────────────────────────────────────────────────────
+  required-gate:
+    name: required-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs:
+      - backend
+      - chat-service
+      - frontend
+      - repository-quality
+      - infrastructure
+      - smoke-test
+      - security
+    env:
+      BACKEND_RESULT: ${{ needs.backend.result }}
+      CHAT_SERVICE_RESULT: ${{ needs.chat-service.result }}
+      FRONTEND_RESULT: ${{ needs.frontend.result }}
+      REPOSITORY_QUALITY_RESULT: ${{ needs.repository-quality.result }}
+      INFRASTRUCTURE_RESULT: ${{ needs.infrastructure.result }}
+      SMOKE_TEST_RESULT: ${{ needs.smoke-test.result }}
+      SECURITY_RESULT: ${{ needs.security.result }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Evaluate required checks
+        run: python scripts/ci/required_gate.py
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # STAGE 3 — DEPLOY (only on push to main)
+  # ────────────────────────────────────────────────────────────────────────────
+  deploy-frontend:
+    name: Deploy Frontend to S3/CloudFront
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: required-gate
+    permissions:
+      contents: read
+      id-token: write
+    environment: production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://api.example.com' }}
+      VITE_CHAT_API_BASE_URL: ${{ vars.VITE_CHAT_API_BASE_URL || 'https://realtime.example.com' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Build and deploy frontend
+        run: bash scripts/deploy-frontend.sh
+
+  deploy-eks:
+    name: Deploy Backend & Chat to EKS
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: required-gate
+    permissions:
+      contents: read
+      id-token: write
+    environment: production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      ECR_REPOSITORY_BACKEND: ${{ vars.ECR_REPOSITORY_BACKEND || 'internship-api' }}
+      ECR_REPOSITORY_CHAT: ${{ vars.ECR_REPOSITORY_CHAT || 'internship-chat' }}
+      FRONTEND_ORIGIN: ${{ vars.FRONTEND_ORIGIN || 'https://app.example.com' }}
+      API_HOST: ${{ vars.API_HOST || 'api.example.com' }}
+      CHAT_HOST: ${{ vars.CHAT_HOST || 'realtime.example.com' }}
+      API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
+      CHAT_HEALTH_URL: ${{ vars.CHAT_HEALTH_URL }}
+      DYNAMODB_USERS_TABLE: ${{ vars.DYNAMODB_USERS_TABLE || 'ChatUsers' }}
+      DYNAMODB_GROUPS_TABLE: ${{ vars.DYNAMODB_GROUPS_TABLE || 'ChatGroups' }}
+      DYNAMODB_MESSAGES_TABLE: ${{ vars.DYNAMODB_MESSAGES_TABLE || 'ChatMessages' }}
+      IRSA_ROLE_ARN: ${{ vars.IRSA_ROLE_ARN }}
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      REDIS_URL: ${{ secrets.REDIS_URL }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+      S3_PUBLIC_BASE_URL: ${{ vars.S3_PUBLIC_BASE_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Build, push and deploy
+        env:
+          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: bash scripts/deploy-eks-pipeline.sh
