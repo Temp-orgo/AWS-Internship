@@ -9,7 +9,6 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import get_settings
 from app.db.database import Base, get_sqlalchemy_database_url
-from app.db import models
 
 
 config = context.config

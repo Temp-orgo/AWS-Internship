@@ -8,7 +8,6 @@ from sqlalchemy import inspect, text
 from app.core.config import get_settings
 from app.core.logging_config import setup_logging
 from app.db.database import Base, engine
-from app.db import models
 from app.routers import ai, applications, auth, dashboard, documents
 from app.routers import candidate, companies, hr, jobs
 

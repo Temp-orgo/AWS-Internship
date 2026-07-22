@@ -8,7 +8,6 @@ from app.db.models import (
     InternshipApplication,
     Company,
     JobPosting,
-    JobApplication,
     CandidateProfile,
 )
 

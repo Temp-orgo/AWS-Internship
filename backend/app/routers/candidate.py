@@ -1,11 +1,11 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import models, schemas
 from app.db.database import get_db
-from app.dependencies import require_candidate_job_application, require_role
+from app.dependencies import require_role
 from app.routers.platform_helpers import (
     get_or_create_candidate_profile,
     serialize_job_application_detail,
@@ -44,7 +44,7 @@ def update_candidate_profile(
         setattr(profile, field, value)
 
     if payload.full_name is not None:
-        current_user.full_name = payload.full_name
+        current_user.full_name = payload.full_name  # type: ignore
 
     db.commit()
     db.refresh(profile)
@@ -56,7 +56,7 @@ def list_candidate_documents(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    return _candidate_document_query(db, current_user.id).all()
+    return _candidate_document_query(db, current_user.id).all()  # type: ignore
 
 
 @router.get("/dashboard", response_model=schemas.CandidateDashboardRead)
@@ -82,7 +82,7 @@ def candidate_dashboard(
         .order_by(models.JobApplication.submitted_at.desc())
         .all()
     )
-    recent_documents = _candidate_document_query(db, current_user.id).limit(5).all()
+    recent_documents = _candidate_document_query(db, current_user.id).limit(5).all()  # type: ignore
 
     upcoming_deadlines: list[dict] = []
     today = date.today()
@@ -210,7 +210,7 @@ def withdraw_candidate_job_application(
         )
 
     old_status = application.status
-    application.status = "withdrawn"
+    application.status = "withdrawn"  # type: ignore
     history = models.ApplicationStatusHistory(
         job_application_id=application.id,
         old_status=old_status,
@@ -235,4 +235,4 @@ def withdraw_candidate_job_application(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    return serialize_job_application_detail(refreshed)
+    return serialize_job_application_detail(refreshed)  # type: ignore
