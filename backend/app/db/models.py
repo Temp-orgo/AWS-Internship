@@ -124,6 +124,12 @@ class Document(Base):
 
     user = relationship("User", back_populates="documents")
     application = relationship("InternshipApplication", back_populates="documents")
+    extracted_text = relationship(
+        "DocumentText",
+        back_populates="document",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
     job_application_links = relationship(
         "JobApplicationDocument",
         back_populates="document",
@@ -226,6 +232,13 @@ class JobPosting(Base):
         nullable=False,
     )
 
+    # AI parser fields
+    ai_parse_status = Column(String(50), default="not_started", nullable=False)
+    ai_parsed_profile = Column(JSON, nullable=True)
+    ai_parse_error = Column(Text, nullable=True)
+    ai_parsed_at = Column(DateTime(timezone=True), nullable=True)
+    ai_parse_revision = Column(Integer, default=0, nullable=False)
+
     company = relationship("Company", back_populates="job_postings")
     created_by_user = relationship(
         "User", back_populates="created_job_postings", foreign_keys=[created_by_user_id]
@@ -265,6 +278,13 @@ class JobApplication(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
+    # AI parser fields
+    ai_cv_parse_status = Column(String(50), default="not_started", nullable=False)
+    ai_cv_parsed_profile = Column(JSON, nullable=True)
+    ai_cv_parse_error = Column(Text, nullable=True)
+    ai_cv_parsed_at = Column(DateTime(timezone=True), nullable=True)
+    ai_cv_parse_revision = Column(Integer, default=0, nullable=False)
 
     job_posting = relationship("JobPosting", back_populates="applications")
     candidate_user = relationship(
@@ -337,6 +357,30 @@ class ApplicationStatusHistory(Base):
     )
 
 
+class DocumentText(Base):
+    __tablename__ = "document_texts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    raw_text = Column(Text, nullable=True)
+    blocks_json = Column(JSON, nullable=True)
+    semantic_groups_json = Column(JSON, nullable=True)
+    parser_name = Column(String(100), nullable=False)
+    parser_version = Column(String(100), nullable=False)
+    text_hash = Column(String(128), nullable=True, index=True)
+    extraction_status = Column(String(50), default="pending", nullable=False, index=True)
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    document = relationship("Document", back_populates="extracted_text")
+
+
 class AIAnalysisResult(Base):
     __tablename__ = "ai_analysis_results"
 
@@ -374,3 +418,39 @@ class InterviewQuestion(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     application = relationship("InternshipApplication", back_populates="interview_questions")
+
+
+class JobRerankRun(Base):
+    __tablename__ = "job_rerank_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_posting_id = Column(Integer, ForeignKey("job_postings.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String(50), default="pending", nullable=False) # pending, completed, failed
+    model_name = Column(String(100), nullable=True)
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    job_posting = relationship("JobPosting", backref="rerank_runs")
+    created_by_user = relationship("User", foreign_keys=[created_by_user_id])
+    application_results = relationship("ApplicationRerankResult", back_populates="rerank_run", cascade="all, delete-orphan")
+
+
+class ApplicationRerankResult(Base):
+    __tablename__ = "application_rerank_results"
+    __table_args__ = (
+        UniqueConstraint("rerank_run_id", "job_application_id", name="uq_app_rerank_result"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    rerank_run_id = Column(Integer, ForeignKey("job_rerank_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    job_application_id = Column(Integer, ForeignKey("job_applications.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    criterion_results_json = Column(JSON, nullable=False)
+    global_relevance_score = Column(Integer, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    rerank_run = relationship("JobRerankRun", back_populates="application_results")
+    job_application = relationship("JobApplication", backref="rerank_results")

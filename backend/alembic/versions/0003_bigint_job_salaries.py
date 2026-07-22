@@ -16,34 +16,32 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.alter_column(
-        "job_postings",
-        "salary_min",
-        existing_type=sa.Integer(),
-        type_=sa.BigInteger(),
-        existing_nullable=True,
-    )
-    op.alter_column(
-        "job_postings",
-        "salary_max",
-        existing_type=sa.Integer(),
-        type_=sa.BigInteger(),
-        existing_nullable=True,
-    )
+    with op.batch_alter_table("job_postings", schema=None) as batch_op:
+        batch_op.alter_column(
+            "salary_min",
+            existing_type=sa.Integer(),
+            type_=sa.BigInteger(),
+            existing_nullable=True,
+        )
+        batch_op.alter_column(
+            "salary_max",
+            existing_type=sa.Integer(),
+            type_=sa.BigInteger(),
+            existing_nullable=True,
+        )
 
 
 def downgrade() -> None:
-    op.alter_column(
-        "job_postings",
-        "salary_max",
-        existing_type=sa.BigInteger(),
-        type_=sa.Integer(),
-        existing_nullable=True,
-    )
-    op.alter_column(
-        "job_postings",
-        "salary_min",
-        existing_type=sa.BigInteger(),
-        type_=sa.Integer(),
-        existing_nullable=True,
-    )
+    with op.batch_alter_table("job_postings", schema=None) as batch_op:
+        batch_op.alter_column(
+            "salary_min",
+            existing_type=sa.BigInteger(),
+            type_=sa.Integer(),
+            existing_nullable=True,
+        )
+        batch_op.alter_column(
+            "salary_max",
+            existing_type=sa.BigInteger(),
+            type_=sa.Integer(),
+            existing_nullable=True,
+        )
