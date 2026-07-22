@@ -75,10 +75,35 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: chat-service/package-lock.json
 
       - name: Run chat-service checks
         run: bash scripts/chat-service.sh
+
+  frontend:
+    name: frontend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Run frontend checks
+        run: bash scripts/frontend.sh
 
   repository-quality:
     name: repository-quality
@@ -157,6 +182,7 @@ jobs:
     needs:
       - backend
       - chat-service
+      - frontend
       - repository-quality
       - infrastructure
       - smoke-test
@@ -164,6 +190,7 @@ jobs:
     env:
       BACKEND_RESULT: ${{ needs.backend.result }}
       CHAT_SERVICE_RESULT: ${{ needs.chat-service.result }}
+      FRONTEND_RESULT: ${{ needs.frontend.result }}
       REPOSITORY_QUALITY_RESULT: ${{ needs.repository-quality.result }}
       INFRASTRUCTURE_RESULT: ${{ needs.infrastructure.result }}
       SMOKE_TEST_RESULT: ${{ needs.smoke-test.result }}

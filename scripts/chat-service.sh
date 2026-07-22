@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Note: The chat-service directory doesn't exist, but we still use this job
-# to check the frontend so we don't have to remove jobs from the CI template.
-cd frontend
+cd chat-service
 
-echo "==> Installing frontend dependencies"
+echo "==> Installing chat-service dependencies"
 npm ci
 
-echo "==> Building frontend"
-npm run build
+echo "==> Checking chat syntax"
+npm run check
+
+echo "==> Linting chat service"
+npm run lint
+
+echo "==> Checking chat formatting"
+npm run format:check
+
+echo "==> Testing chat service"
+npm run test:ci
