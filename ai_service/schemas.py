@@ -14,6 +14,13 @@ class HealthResponse(BaseModel):
     gpu: str | None = None
 
 
+class ParserHealthResponse(BaseModel):
+    configured: bool
+    loaded: bool
+    device: str
+    model: str
+
+
 class ModelInfoResponse(BaseModel):
     model_name: str
     model_version: str
@@ -108,3 +115,35 @@ class BatchGroupScoreResponse(BaseModel):
     batch_pair_size: int
     elapsed_ms: int
     ranked_candidates: List[RankedCandidateResponse]
+
+from typing import Literal
+from ai_service.job_schemas import ParsedJobProfile
+from ai_service.cv_schemas import CandidateProfile
+
+class CriterionMatchResult(BaseModel):
+    criterion_index: int
+    criterion_name: str
+    criterion_source_text: str | None = None
+    importance: Literal["required", "preferred"]
+    status: Literal["matched", "not_matched"]
+    explanation: str
+    evidence_text: str | None = None
+    evidence_name: str | None = None
+    internal_evidence_score: float | None = None
+
+class CandidateMatchResult(BaseModel):
+    application_id: int
+    criterion_results: List[CriterionMatchResult]
+
+class MatchApplicationRequest(BaseModel):
+    application_id: int
+    cv_parse_revision: int
+    candidate_profile: CandidateProfile
+
+class MatchApplicationsRequest(BaseModel):
+    job_profile: ParsedJobProfile
+    applications: List[MatchApplicationRequest]
+
+class MatchApplicationsResponse(BaseModel):
+    model_name: str
+    results: List[CandidateMatchResult]

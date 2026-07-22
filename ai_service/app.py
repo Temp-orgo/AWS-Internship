@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -10,7 +12,15 @@ from typing import Dict, List, Sequence
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import JSONResponse
 
+from ai_service.job_parser import JobParserError, parse_job
+from ai_service.job_schemas import ParsedJobProfile, RawJobCreate
+from ai_service.llm.qwen_client import (
+    ModelGenerationError,
+    ModelLoadError,
+    QwenGenerativeClient,
+)
 from ai_service.qwen_reranker import MODEL_NAME, MODEL_VERSION, QwenReranker
 from ai_service.schemas import (
     BatchGroupScoreRequest,
@@ -19,10 +29,15 @@ from ai_service.schemas import (
     CVJobGroupScoreResponse,
     HealthResponse,
     ModelInfoResponse,
+    ParserHealthResponse,
     RankedCandidateResponse,
     RerankRequest,
     RerankResponse,
     ScoreResult,
+    MatchApplicationsRequest,
+    MatchApplicationsResponse,
+    CandidateMatchResult,
+    CriterionMatchResult,
 )
 from ai_service.scoring import (
     aggregate_group_scores,
@@ -56,6 +71,7 @@ SCORE_TEMPERATURE = _env_float("QWEN_SCORE_TEMPERATURE", 3.0)
 MAX_CANDIDATES = _env_int("QWEN_MAX_CANDIDATES", 50)
 BATCH_PAIR_SIZE = _env_int("QWEN_BATCH_PAIR_SIZE", 32)
 BATCH_MAX_TOTAL_PAIRS = _env_int("QWEN_BATCH_MAX_TOTAL_PAIRS", 512)
+RERANKER_MATCH_THRESHOLD = _env_float("RERANKER_MATCH_THRESHOLD", 0.65)
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "").strip()
 
 FIT_NOTES = [
@@ -63,7 +79,15 @@ FIT_NOTES = [
     "Raw scores should be preferred for ranking candidates within the same job.",
 ]
 
+logger = logging.getLogger("ai_service.app")
+
 reranker = QwenReranker()
+parser_client = QwenGenerativeClient()
+
+# Protect the generative model from concurrent execution to avoid GPU OOM.
+PARSER_MAX_CONCURRENCY = _env_int("JOB_PARSER_MAX_CONCURRENCY", 1)
+parser_semaphore = asyncio.Semaphore(PARSER_MAX_CONCURRENCY)
+JOB_PARSER_PRELOAD = os.getenv("JOB_PARSER_PRELOAD", "false").strip().lower() == "true"
 
 
 def require_api_key(
@@ -81,11 +105,18 @@ def require_api_key(
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     reranker.load()
+    if JOB_PARSER_PRELOAD:
+        logger.info("Preloading parser model as requested by JOB_PARSER_PRELOAD")
+        try:
+            # We run it in a thread so it doesn't block the loop startup.
+            await asyncio.to_thread(parser_client.load)
+        except Exception as exc:
+            logger.error(f"Failed to preload parser: {exc}")
     yield
 
 
 app = FastAPI(
-    title="Qwen3-Reranker AI Service",
+    title="Qwen3 AI Service",
     version="0.1.0",
     lifespan=lifespan,
 )
@@ -99,6 +130,165 @@ def health() -> HealthResponse:
         device=reranker.device,
         gpu=reranker.gpu_name,
     )
+
+
+@app.get("/health/parser", response_model=ParserHealthResponse)
+def health_parser() -> ParserHealthResponse:
+    return ParserHealthResponse(
+        configured=True,
+        loaded=parser_client.is_loaded,
+        device=parser_client._device_setting,
+        model=os.path.basename(parser_client.model_path),
+    )
+
+
+@app.post("/parse-job", response_model=ParsedJobProfile)
+async def parse_job_endpoint(
+    request: RawJobCreate, _: None = Depends(require_api_key)
+) -> ParsedJobProfile:
+    # 1. Validation and preparation
+    try:
+        job_input = request.to_parsing_input()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_input", "message": str(exc)},
+        )
+
+    # 2. Concurrency check and generation
+    t0 = time.perf_counter()
+    async with parser_semaphore:
+        wait_time = time.perf_counter() - t0
+        if wait_time > 1.0:
+            logger.info(f"Parser slot wait time: {wait_time:.2f}s")
+
+        t_gen_start = time.perf_counter()
+
+        # Track if it retries internally by wrapping the client
+        class _CountingClient:
+            def __init__(self, inner):
+                self._inner = inner
+                self.calls = 0
+
+            def generate(self, prompt: str) -> str:
+                self.calls += 1
+                return self._inner.generate(prompt)
+
+        counting_client = _CountingClient(parser_client)
+
+        try:
+            # parse_job is fully synchronous and blocks. Must run in thread.
+            profile = await asyncio.to_thread(parse_job, job_input, counting_client)
+        except JobParserError as exc:
+            logger.error(f"Job parser domain error: {exc}")
+            raise HTTPException(
+                status_code=500,
+                detail={"error": "job_parser_failed", "message": str(exc)},
+            )
+        except ModelLoadError as exc:
+            logger.error(f"Parser model load error: {exc}")
+            raise HTTPException(
+                status_code=503,
+                detail={"error": "job_parser_unavailable", "message": "The job parser is temporarily unavailable."},
+            )
+        except ModelGenerationError as exc:
+            logger.error(f"Parser model generation error: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail={"error": "job_parser_generation_failed", "message": "The job parser failed to generate output."},
+            )
+        except Exception as exc:
+            logger.error(f"Unexpected error during parsing: {exc}")
+            raise HTTPException(
+                status_code=500,
+                detail={"error": "internal_error", "message": "An unexpected error occurred."},
+            )
+
+        gen_time = time.perf_counter() - t_gen_start
+        logger.info(
+            f"Parsed job '{profile.normalized_title}': "
+            f"{len(profile.criteria)} criteria, "
+            f"calls={counting_client.calls}, "
+            f"gen_time={gen_time:.1f}s"
+        )
+        return profile
+
+
+from ai_service.cv_parser import parse_cv
+from ai_service.cv_schemas import CandidateProfile, CVParsingInput
+from ai_service.cv_cleaning import clean_cv_text
+
+@app.post("/parse-cv", response_model=CandidateProfile)
+async def parse_cv_endpoint(
+    request: CVParsingInput, _: None = Depends(require_api_key)
+) -> CandidateProfile:
+    # 1. Validation and preparation
+    try:
+        cleaned_text = clean_cv_text(request.document_text)
+        if not cleaned_text:
+            raise ValueError("CV text is empty after cleaning.")
+        cv_input = CVParsingInput(document_text=cleaned_text)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_input", "message": str(exc)},
+        )
+
+    # 2. Concurrency check and generation
+    t0 = time.perf_counter()
+    async with parser_semaphore:
+        wait_time = time.perf_counter() - t0
+        if wait_time > 1.0:
+            logger.info(f"CV Parser slot wait time: {wait_time:.2f}s")
+
+        t_gen_start = time.perf_counter()
+
+        class _CountingClient:
+            def __init__(self, inner):
+                self._inner = inner
+                self.calls = 0
+
+            def generate(self, prompt: str) -> str:
+                self.calls += 1
+                return self._inner.generate(prompt)
+
+        counting_client = _CountingClient(parser_client)
+
+        try:
+            profile = await asyncio.to_thread(parse_cv, cv_input, counting_client)
+        except JobParserError as exc:
+            logger.error(f"CV parser domain error: {exc}")
+            raise HTTPException(
+                status_code=500,
+                detail={"error": "cv_parser_failed", "message": str(exc)},
+            )
+        except ModelLoadError as exc:
+            logger.error(f"Parser model load error: {exc}")
+            raise HTTPException(
+                status_code=503,
+                detail={"error": "job_parser_unavailable", "message": "The parser is temporarily unavailable."},
+            )
+        except ModelGenerationError as exc:
+            logger.error(f"Parser model generation error: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail={"error": "job_parser_generation_failed", "message": "The parser failed to generate output."},
+            )
+        except Exception as exc:
+            logger.error(f"Unexpected error during parsing: {exc}")
+            raise HTTPException(
+                status_code=500,
+                detail={"error": "internal_error", "message": "An unexpected error occurred."},
+            )
+
+        gen_time = time.perf_counter() - t_gen_start
+        logger.info(
+            f"Parsed CV: {len(profile.evidence_items)} evidence items, "
+            f"calls={counting_client.calls}, "
+            f"gen_time={gen_time:.1f}s"
+        )
+        return profile
+
 
 
 @app.get("/model-info", response_model=ModelInfoResponse)
@@ -373,3 +563,139 @@ def _build_score_result(raw_score: float, sigmoid_score: float) -> ScoreResult:
     calibrated = calibrate_raw_score(raw_score, SCORE_TEMPERATURE)
     calibrated["sigmoid_score"] = float(sigmoid_score)
     return ScoreResult(**calibrated)
+
+
+@app.post("/match-applications", response_model=MatchApplicationsResponse)
+def match_applications(
+    request: MatchApplicationsRequest, _: None = Depends(require_api_key)
+) -> MatchApplicationsResponse:
+    if not request.job_profile.criteria:
+        raise HTTPException(status_code=400, detail="Job profile has no criteria")
+    if not request.applications:
+        raise HTTPException(status_code=400, detail="No applications provided")
+    if len(request.applications) > MAX_CANDIDATES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Too many applications. Maximum is {MAX_CANDIDATES}",
+        )
+
+    # 1. Build queries for all criteria
+    criteria_queries = []
+    for c in request.job_profile.criteria:
+        query = f"[{c.importance.upper()}] {c.name}"
+        if c.minimum_years:
+            query += f" (Minimum {c.minimum_years} years)"
+        if c.proficiency:
+            query += f" ({c.proficiency})"
+        query += f" - {c.source_text}"
+        criteria_queries.append(query)
+
+    # 2. Build evidence documents for all candidates
+    candidate_evidences = []
+    for app_req in request.applications:
+        evidences = []
+        for e in app_req.candidate_profile.evidence_items:
+            doc = f"[{e.evidence_type}] {e.name}"
+            if e.role:
+                doc += f" - Role: {e.role}"
+            if e.skills:
+                doc += f" - Skills: {', '.join(e.skills)}"
+            doc += f" - {e.source_text}"
+            evidences.append((e.name, doc))
+        candidate_evidences.append(evidences)
+
+    # 3. Construct flattened pairs
+    flat_pairs = []
+    # keep track of where each candidate's scores start/end, and where each criterion's scores start/end
+    candidate_offsets = []
+    current_idx = 0
+
+    for evidences in candidate_evidences:
+        candidate_start = current_idx
+        criterion_offsets = []
+        for q in criteria_queries:
+            crit_start = current_idx
+            if not evidences:
+                # If candidate has no evidence, we still need to record that they have 0 evidence items
+                pass
+            else:
+                for _, doc in evidences:
+                    flat_pairs.append((q, doc))
+                    current_idx += 1
+            criterion_offsets.append((crit_start, current_idx))
+        candidate_offsets.append((candidate_start, current_idx, criterion_offsets))
+
+    if len(flat_pairs) > BATCH_MAX_TOTAL_PAIRS:
+         raise HTTPException(
+            status_code=400,
+            detail=f"Too many total pairs. Maximum is {BATCH_MAX_TOTAL_PAIRS}",
+        )
+
+    # 4. Batch Score
+    scores = []
+    if flat_pairs:
+        model_pairs = truncate_pairs(flat_pairs, MAX_TEXT_CHARS)
+        _, sigmoid_scores = _predict_model_pairs(model_pairs, batch_size=BATCH_PAIR_SIZE)
+        scores = sigmoid_scores
+
+    # 5. Reconstruct Results
+    results = []
+    for app_req, (_, _, crit_offsets), evidences in zip(
+        request.applications, candidate_offsets, candidate_evidences
+    ):
+        crit_results = []
+        for c_idx, (crit, (start, end)) in enumerate(
+            zip(request.job_profile.criteria, crit_offsets)
+        ):
+            if start == end:
+                # No evidence
+                crit_results.append(
+                    CriterionMatchResult(
+                        criterion_index=c_idx,
+                        criterion_name=crit.name,
+                        criterion_source_text=crit.source_text,
+                        importance=crit.importance,
+                        status="not_matched",
+                        explanation="Candidate provided no evidence.",
+                    )
+                )
+                continue
+
+            # Find best evidence
+            crit_scores = scores[start:end]
+            best_idx = max(range(len(crit_scores)), key=crit_scores.__getitem__)
+            best_score = crit_scores[best_idx]
+            best_evidence_name, best_evidence_doc = evidences[best_idx]
+
+            if best_score >= RERANKER_MATCH_THRESHOLD:
+                status = "matched"
+                explanation = "Candidate evidence strongly matches the criterion."
+            else:
+                status = "not_matched"
+                explanation = "Candidate evidence does not sufficiently match the criterion."
+
+            crit_results.append(
+                CriterionMatchResult(
+                    criterion_index=c_idx,
+                    criterion_name=crit.name,
+                    criterion_source_text=crit.source_text,
+                    importance=crit.importance,
+                    status=status,
+                    explanation=explanation,
+                    evidence_text=best_evidence_doc,
+                    evidence_name=best_evidence_name,
+                    internal_evidence_score=float(best_score),
+                )
+            )
+
+        results.append(
+            CandidateMatchResult(
+                application_id=app_req.application_id,
+                criterion_results=crit_results,
+            )
+        )
+
+    return MatchApplicationsResponse(
+        model_name=MODEL_NAME,
+        results=results,
+    )

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import models, schemas
@@ -16,6 +16,7 @@ from app.routers.platform_helpers import (
 )
 from app.services.document_text_service import document_text_payload, extract_document_text
 from app.services.storage_service import StorageService
+from app.services.job_parser_task import background_parse_job, is_job_parseable
 
 router = APIRouter(prefix="/hr", tags=["hr"])
 
@@ -88,6 +89,7 @@ def hr_dashboard(
 @router.post("/jobs", response_model=schemas.JobPostingRead, status_code=status.HTTP_201_CREATED)
 def create_hr_job(
     payload: schemas.JobPostingCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
@@ -97,9 +99,18 @@ def create_hr_job(
         created_by_user_id=current_user.id,
         **payload.model_dump(),
     )
+
+    if is_job_parseable(job):
+        job.ai_parse_status = "pending"
+        job.ai_parse_revision = 1
+
     db.add(job)
     db.commit()
     db.refresh(job)
+
+    if job.ai_parse_status == "pending":
+        background_tasks.add_task(background_parse_job, job.id, job.ai_parse_revision)
+
     loaded_job = (
         db.query(models.JobPosting)
         .options(joinedload(models.JobPosting.company))
@@ -147,13 +158,31 @@ def get_hr_job(
 def update_hr_job(
     job_id: int,
     payload: schemas.JobPostingUpdate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
     job = require_job_owner(job_id, db, current_user)
     updates = payload.model_dump(exclude_unset=True)
+
+    # Track if relevant fields changed
+    relevant_fields = {"title", "description", "requirements", "responsibilities"}
+    needs_reparse = any(field in updates and updates[field] != getattr(job, field) for field in relevant_fields)
+
     for field, value in updates.items():
         setattr(job, field, value)
+
+    if needs_reparse:
+        if is_job_parseable(job):
+            job.ai_parse_revision += 1
+            job.ai_parse_status = "pending"
+            job.ai_parse_error = None
+            background_tasks.add_task(background_parse_job, job.id, job.ai_parse_revision)
+        else:
+            job.ai_parse_status = "not_started"
+            job.ai_parsed_profile = None
+            job.ai_parse_error = None
+
     db.commit()
     db.refresh(job)
     refreshed = (
@@ -410,3 +439,145 @@ def extract_text_for_job_applicants(
         **counts,
         "results": results,
     }
+
+
+@router.post("/jobs/{job_id}/parse", response_model=schemas.JobPostingRead)
+def manual_reparse_hr_job(
+    job_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    job = require_job_owner(job_id, db, current_user)
+
+    if not is_job_parseable(job):
+        raise HTTPException(
+            status_code=400,
+            detail="Job is not parseable. It must have a title, description, and at least one requirement or responsibility."
+        )
+
+    job.ai_parse_revision += 1
+    job.ai_parse_status = "pending"
+    job.ai_parse_error = None
+
+    db.commit()
+    db.refresh(job)
+
+    background_tasks.add_task(background_parse_job, job.id, job.ai_parse_revision)
+
+    refreshed = (
+        db.query(models.JobPosting)
+        .options(joinedload(models.JobPosting.company))
+        .filter(models.JobPosting.id == job.id)
+        .first()
+    )
+    if refreshed is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    return serialize_job_posting(refreshed)
+
+
+from app.services.cv_parser_task import background_parse_cv
+
+@router.post("/applications/{application_id}/parse-cv", response_model=schemas.HRJobApplicationDetailRead)
+def manual_reparse_hr_application_cv(
+    application_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    application = require_hr_job_application(application_id, db, current_user)
+
+    # Check if a CV is attached
+    attached = (
+        db.query(models.JobApplicationDocument)
+        .filter(
+            models.JobApplicationDocument.job_application_id == application.id,
+            models.JobApplicationDocument.document_type == "CV",
+        )
+        .first()
+    )
+    if not attached:
+        raise HTTPException(
+            status_code=400,
+            detail="No CV document is attached to this application."
+        )
+
+    # Avoid duplicate pending jobs
+    if application.ai_cv_parse_status in ("pending", "processing"):
+        # We allow it to just return success without double-queuing, or we can raise an error.
+        # Let's just return it as is.
+        pass
+    else:
+        application.ai_cv_parse_revision += 1
+        application.ai_cv_parse_status = "pending"
+        application.ai_cv_parse_error = None
+
+        db.commit()
+        db.refresh(application)
+
+        background_tasks.add_task(background_parse_cv, application.id, application.ai_cv_parse_revision)
+
+    loaded = (
+        db.query(models.JobApplication)
+        .options(
+            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.candidate_user).joinedload(models.User.candidate_profile),
+            joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document),
+            joinedload(models.JobApplication.status_history),
+        )
+        .filter(models.JobApplication.id == application.id)
+        .first()
+    )
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    return serialize_job_application_detail(loaded, include_candidate=True)
+
+
+from app.services.matching_task import background_match_applications
+
+@router.post("/jobs/{job_id}/rerank", response_model=schemas.JobRerankRunRead)
+def request_job_rerank(
+    job_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    job = require_job_owner(job_id, db, current_user)
+
+    if job.ai_parse_status != "completed" or not job.ai_parsed_profile:
+        raise HTTPException(status_code=400, detail="Job must be parsed by AI before reranking.")
+
+    rerank_run = models.JobRerankRun(
+        job_posting_id=job.id,
+        created_by_user_id=current_user.id,
+        status="pending",
+    )
+    db.add(rerank_run)
+    db.commit()
+    db.refresh(rerank_run)
+
+    background_tasks.add_task(background_match_applications, rerank_run.id)
+
+    # Reload with empty app results for initial response
+    return rerank_run
+
+
+@router.get("/jobs/{job_id}/reranks", response_model=list[schemas.JobRerankRunRead])
+def list_job_reranks(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    job = require_job_owner(job_id, db, current_user)
+    runs = (
+        db.query(models.JobRerankRun)
+        .options(
+            joinedload(models.JobRerankRun.application_results)
+        )
+        .filter(models.JobRerankRun.job_posting_id == job.id)
+        .order_by(models.JobRerankRun.created_at.desc())
+        .all()
+    )
+    return runs

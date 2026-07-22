@@ -31,3 +31,7 @@ k8s/app/secret.local.yaml
 # Local Qwen AI files
 .venv-qwen/
 models/
+ai_service/evaluation/results/
+backend/.venv/
+backend/*.db
+.gemini/

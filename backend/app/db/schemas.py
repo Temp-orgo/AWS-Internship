@@ -300,6 +300,12 @@ class JobPostingRead(JobPostingBase):
     updated_at: datetime
     company: CompanySummaryRead
 
+    ai_parse_status: str
+    ai_parsed_profile: dict | None = None
+    ai_parse_error: str | None = None
+    ai_parsed_at: datetime | None = None
+    ai_parse_revision: int
+
 
 class AttachedDocumentRead(BaseModel):
     id: int
@@ -371,6 +377,11 @@ class JobApplicationDetailRead(BaseModel):
 class HRJobApplicationDetailRead(JobApplicationDetailRead):
     candidate: CandidateSummaryRead
 
+    ai_cv_parse_status: str
+    ai_cv_parsed_profile: dict | None = None
+    ai_cv_parse_error: str | None = None
+    ai_cv_parsed_at: datetime | None = None
+    ai_cv_parse_revision: int
 
 class HRApplicantSummaryRead(BaseModel):
     id: int
@@ -452,3 +463,39 @@ class DashboardStats(BaseModel):
     uploaded_documents: int
     average_ai_match_score: float
     recent_applications: list[ApplicationRead]
+
+
+class CriterionResultRead(BaseModel):
+    criterion_index: int
+    criterion_name: str
+    criterion_source_text: str | None = None
+    importance: str
+    status: str
+    explanation: str
+    evidence_text: str | None = None
+    evidence_name: str | None = None
+    internal_evidence_score: float | None = None
+
+
+class ApplicationRerankResultRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    job_application_id: int
+    criterion_results_json: list[CriterionResultRead] | dict | list[dict]
+    global_relevance_score: int | None
+    created_at: datetime
+
+
+class JobRerankRunRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    job_posting_id: int
+    created_by_user_id: int | None
+    status: str
+    model_name: str | None
+    error_message: str | None
+    created_at: datetime
+    completed_at: datetime | None
+    application_results: list[ApplicationRerankResultRead] = Field(default_factory=list)

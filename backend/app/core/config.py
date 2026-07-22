@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     S3_ENDPOINT_URL: str | None = None
     S3_PUBLIC_BASE_URL: str | None = None
 
+    AI_SERVICE_BASE_URL: str = "http://127.0.0.1:8010"
+    AI_SERVICE_PARSE_TIMEOUT_SECONDS: int = 120
+
     @staticmethod
     def _parse_list(value: str) -> list[str]:
         raw = value.strip()
