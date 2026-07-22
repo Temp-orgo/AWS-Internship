@@ -110,7 +110,7 @@ def create_hr_job(
     db.add(job)
     db.commit()
     db.refresh(job)
-    job = (  # type: ignore
+    job = (
         db.query(models.JobPosting)
         .options(joinedload(models.JobPosting.company))
         .filter(models.JobPosting.id == job.id)
@@ -148,7 +148,7 @@ def get_hr_job(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    return serialize_job_posting(loaded)  # type: ignore
+    return serialize_job_posting(loaded)
 
 
 @router.put("/jobs/{job_id}", response_model=schemas.JobPostingRead)
@@ -170,7 +170,7 @@ def update_hr_job(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    return serialize_job_posting(refreshed)  # type: ignore
+    return serialize_job_posting(refreshed)
 
 
 @router.delete("/jobs/{job_id}")
@@ -193,7 +193,7 @@ def update_hr_job_status(
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
     job = require_job_owner(job_id, db, current_user)
-    job.status = payload.status  # type: ignore
+    job.status = payload.status
     db.commit()
     db.refresh(job)
     refreshed = (
@@ -202,7 +202,7 @@ def update_hr_job_status(
         .filter(models.JobPosting.id == job.id)
         .first()
     )
-    return serialize_job_posting(refreshed)  # type: ignore
+    return serialize_job_posting(refreshed)
 
 
 @router.get(
@@ -265,7 +265,7 @@ def get_hr_application_detail(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    return serialize_job_application_detail(loaded, include_candidate=True)  # type: ignore
+    return serialize_job_application_detail(loaded, include_candidate=True)
 
 
 @router.patch(
@@ -282,7 +282,7 @@ def update_hr_application_status(
         raise HTTPException(status_code=400, detail="HR cannot set status to withdrawn")
     application = require_hr_job_application(application_id, db, current_user)
     old_status = application.status
-    application.status = payload.status  # type: ignore
+    application.status = payload.status
     db.add(
         models.ApplicationStatusHistory(
             job_application_id=application.id,
@@ -310,7 +310,7 @@ def update_hr_application_status(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    return serialize_job_application_detail(loaded, include_candidate=True)  # type: ignore
+    return serialize_job_application_detail(loaded, include_candidate=True)
 
 
 @router.get(
@@ -333,7 +333,7 @@ def list_hr_application_documents(
         .filter(models.JobApplication.id == application.id)
         .first()
     )
-    return [serialize_attached_document(link) for link in loaded.attached_documents]  # type: ignore
+    return [serialize_attached_document(link) for link in loaded.attached_documents]
 
 
 @router.get(
