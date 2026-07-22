@@ -106,7 +106,7 @@ async def create_document_record(
     storage = StorageService()
     stored = None
     try:
-        stored = await storage.save_file(file, current_user.id, application_id)  # type: ignore
+        stored = await storage.save_file(file, current_user.id, application_id)
         document = models.Document(
             user_id=current_user.id,
             application_id=application_id,
@@ -216,7 +216,7 @@ async def upload_candidate_document(
     return await create_document_record(
         db,
         current_user,
-        application.id,  # type: ignore
+        application.id,
         document_type,
         file,
         source="candidate_direct_upload",
@@ -252,7 +252,7 @@ def delete_document(
 ):
     document = get_document_for_user(db, document_id, current_user)
     try:
-        StorageService().delete_file(document.s3_key)  # type: ignore
+        StorageService().delete_file(document.s3_key)
         db.delete(document)
         db.commit()
         logger.info(
@@ -285,8 +285,8 @@ def get_document_download_url(
 
     try:
         download_url = StorageService().generate_download_url(
-            document.s3_key,  # type: ignore
-            fallback_url=document.file_url,  # type: ignore
+            document.s3_key,
+            fallback_url=document.file_url,
         )
         return {
             "document_id": document.id,

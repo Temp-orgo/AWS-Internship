@@ -185,4 +185,4 @@ def apply_to_job(
         .filter(models.JobApplication.id == job_application.id)
         .first()
     )
-    return serialize_job_application_detail(created)  # type: ignore
+    return serialize_job_application_detail(created)
