@@ -7,7 +7,7 @@ echo "==> Installing backend dependencies"
 python -m pip install -r requirements.txt
 
 echo "==> Formatting backend"
-python -m ruff format backend
+python -m ruff format .
 
 echo "==> Checking backend formatting"
 python -m ruff format --check .
