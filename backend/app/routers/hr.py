@@ -94,7 +94,9 @@ def hr_dashboard(
     }
 
 
-@router.post("/jobs", response_model=schemas.JobPostingRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/jobs", response_model=schemas.JobPostingRead, status_code=status.HTTP_201_CREATED
+)
 def create_hr_job(
     payload: schemas.JobPostingCreate,
     db: Session = Depends(get_db),
@@ -204,7 +206,9 @@ def update_hr_job_status(
     return serialize_job_posting(refreshed)
 
 
-@router.get("/jobs/{job_id}/applications", response_model=list[schemas.HRApplicantSummaryRead])
+@router.get(
+    "/jobs/{job_id}/applications", response_model=list[schemas.HRApplicantSummaryRead]
+)
 def list_hr_job_applications(
     job_id: int,
     db: Session = Depends(get_db),
@@ -225,7 +229,8 @@ def list_hr_job_applications(
         {
             "id": application.id,
             "candidate_user_id": application.candidate_user_id,
-            "candidate_name": application.candidate_user.full_name or application.candidate_user.email,
+            "candidate_name": application.candidate_user.full_name
+            or application.candidate_user.email,
             "candidate_email": application.candidate_user.email,
             "status": application.status,
             "submitted_at": application.submitted_at,
@@ -235,7 +240,9 @@ def list_hr_job_applications(
     ]
 
 
-@router.get("/applications/{application_id}", response_model=schemas.HRJobApplicationDetailRead)
+@router.get(
+    "/applications/{application_id}", response_model=schemas.HRJobApplicationDetailRead
+)
 def get_hr_application_detail(
     application_id: int,
     db: Session = Depends(get_db),
@@ -245,9 +252,15 @@ def get_hr_application_detail(
     loaded = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.candidate_user).joinedload(models.User.candidate_profile),
-            joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
+            joinedload(models.JobApplication.candidate_user).joinedload(
+                models.User.candidate_profile
+            ),
+            joinedload(models.JobApplication.attached_documents).joinedload(
+                models.JobApplicationDocument.document
+            ),
             joinedload(models.JobApplication.status_history),
         )
         .filter(models.JobApplication.id == application.id)
@@ -256,7 +269,10 @@ def get_hr_application_detail(
     return serialize_job_application_detail(loaded, include_candidate=True)
 
 
-@router.patch("/applications/{application_id}/status", response_model=schemas.HRJobApplicationDetailRead)
+@router.patch(
+    "/applications/{application_id}/status",
+    response_model=schemas.HRJobApplicationDetailRead,
+)
 def update_hr_application_status(
     application_id: int,
     payload: schemas.StatusUpdateRequest,
@@ -281,9 +297,15 @@ def update_hr_application_status(
     loaded = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.candidate_user).joinedload(models.User.candidate_profile),
-            joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
+            joinedload(models.JobApplication.candidate_user).joinedload(
+                models.User.candidate_profile
+            ),
+            joinedload(models.JobApplication.attached_documents).joinedload(
+                models.JobApplicationDocument.document
+            ),
             joinedload(models.JobApplication.status_history),
         )
         .filter(models.JobApplication.id == application.id)
@@ -292,7 +314,10 @@ def update_hr_application_status(
     return serialize_job_application_detail(loaded, include_candidate=True)
 
 
-@router.get("/applications/{application_id}/documents", response_model=list[schemas.AttachedDocumentRead])
+@router.get(
+    "/applications/{application_id}/documents",
+    response_model=list[schemas.AttachedDocumentRead],
+)
 def list_hr_application_documents(
     application_id: int,
     db: Session = Depends(get_db),
@@ -301,14 +326,20 @@ def list_hr_application_documents(
     application = require_hr_job_application(application_id, db, current_user)
     loaded = (
         db.query(models.JobApplication)
-        .options(joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document))
+        .options(
+            joinedload(models.JobApplication.attached_documents).joinedload(
+                models.JobApplicationDocument.document
+            )
+        )
         .filter(models.JobApplication.id == application.id)
         .first()
     )
     return [serialize_attached_document(link) for link in loaded.attached_documents]
 
 
-@router.get("/documents/{document_id}/download-url", response_model=schemas.DocumentDownloadUrl)
+@router.get(
+    "/documents/{document_id}/download-url", response_model=schemas.DocumentDownloadUrl
+)
 def get_hr_document_download_url(
     document_id: int,
     db: Session = Depends(get_db),
@@ -316,8 +347,15 @@ def get_hr_document_download_url(
 ):
     link = (
         db.query(models.JobApplicationDocument)
-        .join(models.JobApplication, models.JobApplicationDocument.job_application_id == models.JobApplication.id)
-        .join(models.JobPosting, models.JobApplication.job_posting_id == models.JobPosting.id)
+        .join(
+            models.JobApplication,
+            models.JobApplicationDocument.job_application_id
+            == models.JobApplication.id,
+        )
+        .join(
+            models.JobPosting,
+            models.JobApplication.job_posting_id == models.JobPosting.id,
+        )
         .join(models.Company, models.JobPosting.company_id == models.Company.id)
         .options(joinedload(models.JobApplicationDocument.document))
         .filter(

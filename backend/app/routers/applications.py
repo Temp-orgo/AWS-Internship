@@ -50,8 +50,14 @@ def list_applications(
             models.InternshipApplication.user_id == current_user.id,
             ~(
                 (models.InternshipApplication.company_name == DIRECT_DOCUMENTS_COMPANY)
-                & (models.InternshipApplication.position_title == DIRECT_DOCUMENTS_POSITION)
-                & (models.InternshipApplication.job_description == DIRECT_DOCUMENTS_DESCRIPTION)
+                & (
+                    models.InternshipApplication.position_title
+                    == DIRECT_DOCUMENTS_POSITION
+                )
+                & (
+                    models.InternshipApplication.job_description
+                    == DIRECT_DOCUMENTS_DESCRIPTION
+                )
             ),
         )
         .order_by(models.InternshipApplication.created_at.desc())
@@ -59,7 +65,9 @@ def list_applications(
     )
 
 
-@router.post("", response_model=schemas.ApplicationRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "", response_model=schemas.ApplicationRead, status_code=status.HTTP_201_CREATED
+)
 def create_application(
     payload: schemas.ApplicationCreate,
     db: Session = Depends(get_db),
@@ -72,7 +80,11 @@ def create_application(
     db.add(application)
     db.commit()
     db.refresh(application)
-    logger.info("application_created user_id=%s application_id=%s", current_user.id, application.id)
+    logger.info(
+        "application_created user_id=%s application_id=%s",
+        current_user.id,
+        application.id,
+    )
     return application
 
 
@@ -94,13 +106,19 @@ def update_application(
 ):
     application = get_owned_application(db, application_id, current_user.id)
     if is_direct_documents_application(application):
-        raise HTTPException(status_code=400, detail="Personal Documents cannot be edited")
+        raise HTTPException(
+            status_code=400, detail="Personal Documents cannot be edited"
+        )
     updates = payload.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(application, field, value)
     db.commit()
     db.refresh(application)
-    logger.info("application_updated user_id=%s application_id=%s", current_user.id, application.id)
+    logger.info(
+        "application_updated user_id=%s application_id=%s",
+        current_user.id,
+        application.id,
+    )
     return application
 
 
@@ -112,11 +130,17 @@ def delete_application(
 ):
     application = get_owned_application(db, application_id, current_user.id)
     if is_direct_documents_application(application):
-        raise HTTPException(status_code=400, detail="Personal Documents cannot be deleted")
+        raise HTTPException(
+            status_code=400, detail="Personal Documents cannot be deleted"
+        )
     storage = StorageService()
     for document in application.documents:
         storage.delete_file(document.s3_key)
     db.delete(application)
     db.commit()
-    logger.info("application_deleted user_id=%s application_id=%s", current_user.id, application_id)
+    logger.info(
+        "application_deleted user_id=%s application_id=%s",
+        current_user.id,
+        application_id,
+    )
     return {"message": "Application deleted"}

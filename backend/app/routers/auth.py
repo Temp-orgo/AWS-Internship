@@ -14,9 +14,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-@router.post("/register", response_model=schemas.UserRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register", response_model=schemas.UserRead, status_code=status.HTTP_201_CREATED
+)
 def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
-    existing_user = db.query(models.User).filter(models.User.email == payload.email).first()
+    existing_user = (
+        db.query(models.User).filter(models.User.email == payload.email).first()
+    )
     if existing_user:
         raise HTTPException(status_code=400, detail="Email is already registered")
 
@@ -37,7 +41,9 @@ async def parse_login_request(request: Request) -> schemas.LoginRequest:
     content_type = request.headers.get("content-type", "")
 
     try:
-        if content_type.startswith("application/x-www-form-urlencoded") or content_type.startswith("multipart/form-data"):
+        if content_type.startswith(
+            "application/x-www-form-urlencoded"
+        ) or content_type.startswith("multipart/form-data"):
             form = await request.form()
             return schemas.LoginRequest(
                 email=form.get("username", ""),

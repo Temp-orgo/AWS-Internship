@@ -21,9 +21,7 @@ DIRECT_DOCUMENTS_POSITION = "Reusable candidate documents"
 DIRECT_DOCUMENTS_DESCRIPTION = (
     "Storage area for documents uploaded directly from candidate job applications."
 )
-DIRECT_DOCUMENTS_NOTE = (
-    "Auto-created to store reusable documents uploaded directly from the job apply page."
-)
+DIRECT_DOCUMENTS_NOTE = "Auto-created to store reusable documents uploaded directly from the job apply page."
 
 
 def get_application_for_document_action(
@@ -72,7 +70,8 @@ def get_or_create_direct_documents_application(
             models.InternshipApplication.user_id == current_user.id,
             models.InternshipApplication.company_name == DIRECT_DOCUMENTS_COMPANY,
             models.InternshipApplication.position_title == DIRECT_DOCUMENTS_POSITION,
-            models.InternshipApplication.job_description == DIRECT_DOCUMENTS_DESCRIPTION,
+            models.InternshipApplication.job_description
+            == DIRECT_DOCUMENTS_DESCRIPTION,
         )
         .order_by(models.InternshipApplication.id.asc())
         .first()
@@ -136,14 +135,18 @@ async def create_document_record(
             try:
                 storage.delete_file(stored.s3_key)
             except Exception:
-                logger.exception("document_upload_cleanup_failed s3_key=%s", stored.s3_key)
+                logger.exception(
+                    "document_upload_cleanup_failed s3_key=%s", stored.s3_key
+                )
         logger.exception(
             "document_upload_failed user_id=%s application_id=%s source=%s",
             current_user.id,
             application_id,
             source,
         )
-        raise HTTPException(status_code=500, detail="Unable to upload document") from exc
+        raise HTTPException(
+            status_code=500, detail="Unable to upload document"
+        ) from exc
 
 
 @router.post("/documents/upload")
@@ -170,7 +173,9 @@ async def upload_demo_document(file: UploadFile = File(...)):
         raise
     except Exception as exc:
         logger.exception("demo_document_upload_failed")
-        raise HTTPException(status_code=500, detail="Unable to upload demo document") from exc
+        raise HTTPException(
+            status_code=500, detail="Unable to upload demo document"
+        ) from exc
 
 
 @router.post(
@@ -218,7 +223,10 @@ async def upload_candidate_document(
     )
 
 
-@router.get("/applications/{application_id}/documents", response_model=list[schemas.DocumentRead])
+@router.get(
+    "/applications/{application_id}/documents",
+    response_model=list[schemas.DocumentRead],
+)
 def list_documents(
     application_id: int,
     db: Session = Depends(get_db),
@@ -247,17 +255,27 @@ def delete_document(
         StorageService().delete_file(document.s3_key)
         db.delete(document)
         db.commit()
-        logger.info("document_deleted user_id=%s document_id=%s", current_user.id, document_id)
+        logger.info(
+            "document_deleted user_id=%s document_id=%s", current_user.id, document_id
+        )
         return {"message": "Document deleted"}
     except HTTPException:
         raise
     except Exception as exc:
         db.rollback()
-        logger.exception("document_delete_failed user_id=%s document_id=%s", current_user.id, document_id)
-        raise HTTPException(status_code=500, detail="Unable to delete document") from exc
+        logger.exception(
+            "document_delete_failed user_id=%s document_id=%s",
+            current_user.id,
+            document_id,
+        )
+        raise HTTPException(
+            status_code=500, detail="Unable to delete document"
+        ) from exc
 
 
-@router.get("/documents/{document_id}/download-url", response_model=schemas.DocumentDownloadUrl)
+@router.get(
+    "/documents/{document_id}/download-url", response_model=schemas.DocumentDownloadUrl
+)
 def get_document_download_url(
     document_id: int,
     db: Session = Depends(get_db),
@@ -278,5 +296,11 @@ def get_document_download_url(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("document_download_url_failed user_id=%s document_id=%s", current_user.id, document_id)
-        raise HTTPException(status_code=500, detail="Unable to generate download URL") from exc
+        logger.exception(
+            "document_download_url_failed user_id=%s document_id=%s",
+            current_user.id,
+            document_id,
+        )
+        raise HTTPException(
+            status_code=500, detail="Unable to generate download URL"
+        ) from exc

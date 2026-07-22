@@ -118,7 +118,9 @@ class StorageService:
             raise HTTPException(status_code=404, detail="Stored file not found")
         return target.read_text(encoding="utf-8", errors="replace")
 
-    def generate_download_url(self, key: str, fallback_url: str | None = None, expires_in: int = 3600) -> str:
+    def generate_download_url(
+        self, key: str, fallback_url: str | None = None, expires_in: int = 3600
+    ) -> str:
         if self.backend == "s3":
             return generate_presigned_url(key, expires_in=expires_in)
         return fallback_url or f"/uploads/{key}"

@@ -152,9 +152,13 @@ def test_two_sided_job_application_flow(client):
         full_name="Student Candidate",
     )
     tracker_application = create_tracker_application(client, candidate_headers)
-    document = upload_candidate_document(client, candidate_headers, tracker_application["id"])
+    document = upload_candidate_document(
+        client, candidate_headers, tracker_application["id"]
+    )
 
-    candidate_documents_response = client.get("/candidate/documents", headers=candidate_headers)
+    candidate_documents_response = client.get(
+        "/candidate/documents", headers=candidate_headers
+    )
     assert candidate_documents_response.status_code == 200
     assert candidate_documents_response.json()[0]["id"] == document["id"]
 
@@ -176,11 +180,17 @@ def test_two_sided_job_application_flow(client):
     assert job_application["status"] == "submitted"
     assert len(job_application["attached_documents"]) == 1
 
-    hr_applications_response = client.get(f"/hr/jobs/{job['id']}/applications", headers=hr_headers)
+    hr_applications_response = client.get(
+        f"/hr/jobs/{job['id']}/applications", headers=hr_headers
+    )
     assert hr_applications_response.status_code == 200
-    assert hr_applications_response.json()[0]["candidate_email"] == "candidate@example.edu"
+    assert (
+        hr_applications_response.json()[0]["candidate_email"] == "candidate@example.edu"
+    )
 
-    hr_detail_response = client.get(f"/hr/applications/{job_application['id']}", headers=hr_headers)
+    hr_detail_response = client.get(
+        f"/hr/applications/{job_application['id']}", headers=hr_headers
+    )
     assert hr_detail_response.status_code == 200
     assert hr_detail_response.json()["candidate"]["email"] == "candidate@example.edu"
 
@@ -218,7 +228,10 @@ def test_two_sided_job_application_flow(client):
         headers=candidate_headers,
     )
     assert candidate_detail_response.status_code == 200
-    assert candidate_detail_response.json()["status_history"][-1]["new_status"] == "shortlisted"
+    assert (
+        candidate_detail_response.json()["status_history"][-1]["new_status"]
+        == "shortlisted"
+    )
 
     withdraw_response = client.patch(
         f"/candidate/job-applications/{job_application['id']}/withdraw",

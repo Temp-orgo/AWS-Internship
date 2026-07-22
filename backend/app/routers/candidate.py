@@ -73,7 +73,9 @@ def candidate_dashboard(
     job_applications = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.attached_documents),
         )
         .filter(models.JobApplication.candidate_user_id == current_user.id)
@@ -127,17 +129,24 @@ def list_candidate_job_applications(
     applications = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
             joinedload(models.JobApplication.attached_documents),
         )
         .filter(models.JobApplication.candidate_user_id == current_user.id)
         .order_by(models.JobApplication.submitted_at.desc())
         .all()
     )
-    return [serialize_job_application_summary(application) for application in applications]
+    return [
+        serialize_job_application_summary(application) for application in applications
+    ]
 
 
-@router.get("/job-applications/{application_id}", response_model=schemas.JobApplicationDetailRead)
+@router.get(
+    "/job-applications/{application_id}",
+    response_model=schemas.JobApplicationDetailRead,
+)
 def get_candidate_job_application(
     application_id: int,
     db: Session = Depends(get_db),
@@ -146,8 +155,12 @@ def get_candidate_job_application(
     application = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
+            joinedload(models.JobApplication.attached_documents).joinedload(
+                models.JobApplicationDocument.document
+            ),
             joinedload(models.JobApplication.status_history),
         )
         .filter(models.JobApplication.id == application_id)
@@ -156,11 +169,16 @@ def get_candidate_job_application(
     if not application:
         raise HTTPException(status_code=404, detail="Job application not found")
     if application.candidate_user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="You do not have access to this job application")
+        raise HTTPException(
+            status_code=403, detail="You do not have access to this job application"
+        )
     return serialize_job_application_detail(application)
 
 
-@router.patch("/job-applications/{application_id}/withdraw", response_model=schemas.JobApplicationDetailRead)
+@router.patch(
+    "/job-applications/{application_id}/withdraw",
+    response_model=schemas.JobApplicationDetailRead,
+)
 def withdraw_candidate_job_application(
     application_id: int,
     db: Session = Depends(get_db),
@@ -169,8 +187,12 @@ def withdraw_candidate_job_application(
     application = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
+            joinedload(models.JobApplication.attached_documents).joinedload(
+                models.JobApplicationDocument.document
+            ),
             joinedload(models.JobApplication.status_history),
         )
         .filter(models.JobApplication.id == application_id)
@@ -179,9 +201,13 @@ def withdraw_candidate_job_application(
     if not application:
         raise HTTPException(status_code=404, detail="Job application not found")
     if application.candidate_user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="You do not have access to this job application")
+        raise HTTPException(
+            status_code=403, detail="You do not have access to this job application"
+        )
     if application.status in {"offered", "rejected", "withdrawn"}:
-        raise HTTPException(status_code=400, detail="This application can no longer be withdrawn")
+        raise HTTPException(
+            status_code=400, detail="This application can no longer be withdrawn"
+        )
 
     old_status = application.status
     application.status = "withdrawn"
@@ -198,8 +224,12 @@ def withdraw_candidate_job_application(
     refreshed = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document),
+            joinedload(models.JobApplication.job_posting).joinedload(
+                models.JobPosting.company
+            ),
+            joinedload(models.JobApplication.attached_documents).joinedload(
+                models.JobApplicationDocument.document
+            ),
             joinedload(models.JobApplication.status_history),
         )
         .filter(models.JobApplication.id == application.id)

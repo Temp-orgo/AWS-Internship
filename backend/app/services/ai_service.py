@@ -71,7 +71,9 @@ def calculate_text_similarity(cv_text: str, job_description: str) -> float:
         return 0.0
 
 
-def build_suggested_improvements(missing_skills: list[str], matched_skills: list[str]) -> list[str]:
+def build_suggested_improvements(
+    missing_skills: list[str], matched_skills: list[str]
+) -> list[str]:
     suggestions: list[str] = []
     if missing_skills:
         suggestions.append(
@@ -161,7 +163,9 @@ def generate_interview_questions(
     count: int = 5,
 ) -> list[dict[str, str]]:
     job_skills = extract_skills(job_description)
-    focus_skills = (missing_skills or []) + [skill for skill in job_skills if skill not in (missing_skills or [])]
+    focus_skills = (missing_skills or []) + [
+        skill for skill in job_skills if skill not in (missing_skills or [])
+    ]
     questions: list[dict[str, str]] = []
 
     for skill in focus_skills[:count]:

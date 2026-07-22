@@ -11,7 +11,9 @@ settings = get_settings()
 
 def get_sqlalchemy_database_url(database_url: str) -> str:
     if not database_url:
-        raise RuntimeError("DATABASE_URL is required. Set it to the AWS RDS PostgreSQL connection string.")
+        raise RuntimeError(
+            "DATABASE_URL is required. Set it to the AWS RDS PostgreSQL connection string."
+        )
 
     if database_url.startswith("sqlite"):
         return database_url
@@ -22,7 +24,9 @@ def get_sqlalchemy_database_url(database_url: str) -> str:
         for key, value in parse_qsl(parsed.query, keep_blank_values=True)
         if key.lower() != "schema"
     ]
-    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment))
+    return urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment)
+    )
 
 
 database_url = get_sqlalchemy_database_url(settings.DATABASE_URL)

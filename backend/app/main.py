@@ -47,11 +47,15 @@ def create_tables_for_local_mvp() -> None:
             with engine.begin() as connection:
                 if engine.dialect.name == "sqlite":
                     connection.execute(
-                        text("ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'candidate'")
+                        text(
+                            "ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'candidate'"
+                        )
                     )
                 else:
                     connection.execute(
-                        text("ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'candidate'")
+                        text(
+                            "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'candidate'"
+                        )
                     )
 
 

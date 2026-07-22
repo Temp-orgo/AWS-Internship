@@ -42,8 +42,14 @@ def analyze_application(
         )
         if not document:
             raise HTTPException(status_code=404, detail="CV document not found")
-        if document.document_type != "CV" or Path(document.file_name).suffix.lower() != ".txt":
-            raise HTTPException(status_code=400, detail="Only uploaded .txt CV documents can be analyzed")
+        if (
+            document.document_type != "CV"
+            or Path(document.file_name).suffix.lower() != ".txt"
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Only uploaded .txt CV documents can be analyzed",
+            )
         cv_text = StorageService().read_text_file(document.s3_key)
 
     if not cv_text:
@@ -73,7 +79,9 @@ def analyze_application(
     return analysis
 
 
-@router.get("/applications/{application_id}/ai/result", response_model=schemas.AIAnalysisRead)
+@router.get(
+    "/applications/{application_id}/ai/result", response_model=schemas.AIAnalysisRead
+)
 def get_latest_ai_result(
     application_id: int,
     db: Session = Depends(get_db),
@@ -126,5 +134,10 @@ def create_interview_questions(
     db.commit()
     for question in questions:
         db.refresh(question)
-    logger.info("interview_questions_created user_id=%s application_id=%s count=%s", current_user.id, application_id, len(questions))
+    logger.info(
+        "interview_questions_created user_id=%s application_id=%s count=%s",
+        current_user.id,
+        application_id,
+        len(questions),
+    )
     return questions

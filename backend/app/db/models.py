@@ -26,14 +26,18 @@ class User(Base):
     hashed_password = Column(String(255), nullable=False)
     role = Column(String(20), default="candidate", nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
     applications = relationship(
         "InternshipApplication",
         back_populates="user",
         cascade="all, delete-orphan",
     )
-    documents = relationship("Document", back_populates="user", cascade="all, delete-orphan")
+    documents = relationship(
+        "Document", back_populates="user", cascade="all, delete-orphan"
+    )
     candidate_profile = relationship(
         "CandidateProfile",
         back_populates="user",
@@ -68,14 +72,18 @@ class InternshipApplication(Base):
     __tablename__ = "internship_applications"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     company_name = Column(String(255), nullable=False)
     position_title = Column(String(255), nullable=False)
     job_description = Column(Text, nullable=False)
     application_status = Column(String(50), default="Saved", nullable=False)
     deadline = Column(Date, nullable=True)
     notes = Column(Text, nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -105,7 +113,9 @@ class Document(Base):
     __tablename__ = "documents"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     application_id = Column(
         Integer,
         ForeignKey("internship_applications.id", ondelete="CASCADE"),
@@ -116,7 +126,9 @@ class Document(Base):
     file_name = Column(String(255), nullable=False)
     file_url = Column(Text, nullable=False)
     s3_key = Column(Text, nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
     user = relationship("User", back_populates="documents")
     application = relationship("InternshipApplication", back_populates="documents")
@@ -131,7 +143,13 @@ class CandidateProfile(Base):
     __tablename__ = "candidate_profiles"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
     full_name = Column(String(255), nullable=True)
     university = Column(String(255), nullable=True)
     major = Column(String(255), nullable=True)
@@ -142,7 +160,9 @@ class CandidateProfile(Base):
     github_url = Column(String(500), nullable=True)
     portfolio_url = Column(String(500), nullable=True)
     bio = Column(Text, nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -157,14 +177,22 @@ class Company(Base):
     __tablename__ = "companies"
 
     id = Column(Integer, primary_key=True, index=True)
-    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    owner_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
     website = Column(String(500), nullable=True)
     industry = Column(String(255), nullable=True)
     location = Column(String(255), nullable=True)
     logo_url = Column(String(500), nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -172,16 +200,27 @@ class Company(Base):
         nullable=False,
     )
 
-    owner = relationship("User", back_populates="owned_company", foreign_keys=[owner_user_id])
-    job_postings = relationship("JobPosting", back_populates="company", cascade="all, delete-orphan")
+    owner = relationship(
+        "User", back_populates="owned_company", foreign_keys=[owner_user_id]
+    )
+    job_postings = relationship(
+        "JobPosting", back_populates="company", cascade="all, delete-orphan"
+    )
 
 
 class JobPosting(Base):
     __tablename__ = "job_postings"
 
     id = Column(Integer, primary_key=True, index=True)
-    company_id = Column(Integer, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
-    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    company_id = Column(
+        Integer,
+        ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_by_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     title = Column(String(255), nullable=False)
     description = Column(Text, nullable=False)
     requirements = Column(Text, nullable=True)
@@ -193,7 +232,9 @@ class JobPosting(Base):
     salary_max = Column(BigInteger, nullable=True)
     deadline = Column(Date, nullable=True)
     status = Column(String(50), default="draft", nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -202,23 +243,40 @@ class JobPosting(Base):
     )
 
     company = relationship("Company", back_populates="job_postings")
-    created_by_user = relationship("User", back_populates="created_job_postings", foreign_keys=[created_by_user_id])
-    applications = relationship("JobApplication", back_populates="job_posting", cascade="all, delete-orphan")
+    created_by_user = relationship(
+        "User", back_populates="created_job_postings", foreign_keys=[created_by_user_id]
+    )
+    applications = relationship(
+        "JobApplication", back_populates="job_posting", cascade="all, delete-orphan"
+    )
 
 
 class JobApplication(Base):
     __tablename__ = "job_applications"
     __table_args__ = (
-        UniqueConstraint("job_posting_id", "candidate_user_id", name="uq_job_applications_job_candidate"),
+        UniqueConstraint(
+            "job_posting_id",
+            "candidate_user_id",
+            name="uq_job_applications_job_candidate",
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    job_posting_id = Column(Integer, ForeignKey("job_postings.id", ondelete="CASCADE"), nullable=False, index=True)
-    candidate_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    job_posting_id = Column(
+        Integer,
+        ForeignKey("job_postings.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    candidate_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     status = Column(String(50), default="submitted", nullable=False)
     cover_letter_text = Column(Text, nullable=True)
     candidate_note = Column(Text, nullable=True)
-    submitted_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    submitted_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -227,7 +285,9 @@ class JobApplication(Base):
     )
 
     job_posting = relationship("JobPosting", back_populates="applications")
-    candidate_user = relationship("User", back_populates="job_applications", foreign_keys=[candidate_user_id])
+    candidate_user = relationship(
+        "User", back_populates="job_applications", foreign_keys=[candidate_user_id]
+    )
     attached_documents = relationship(
         "JobApplicationDocument",
         back_populates="job_application",
@@ -244,7 +304,11 @@ class JobApplication(Base):
 class JobApplicationDocument(Base):
     __tablename__ = "job_application_documents"
     __table_args__ = (
-        UniqueConstraint("job_application_id", "document_id", name="uq_job_application_documents_attachment"),
+        UniqueConstraint(
+            "job_application_id",
+            "document_id",
+            name="uq_job_application_documents_attachment",
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -254,11 +318,20 @@ class JobApplicationDocument(Base):
         nullable=False,
         index=True,
     )
-    document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True)
+    document_id = Column(
+        Integer,
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     document_type = Column(String(50), nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
-    job_application = relationship("JobApplication", back_populates="attached_documents")
+    job_application = relationship(
+        "JobApplication", back_populates="attached_documents"
+    )
     document = relationship("Document", back_populates="job_application_links")
 
 
@@ -274,12 +347,18 @@ class ApplicationStatusHistory(Base):
     )
     old_status = Column(String(50), nullable=True)
     new_status = Column(String(50), nullable=False)
-    changed_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    changed_by_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     note = Column(Text, nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
     job_application = relationship("JobApplication", back_populates="status_history")
-    changed_by_user = relationship("User", back_populates="status_changes", foreign_keys=[changed_by_user_id])
+    changed_by_user = relationship(
+        "User", back_populates="status_changes", foreign_keys=[changed_by_user_id]
+    )
 
 
 class AIAnalysisResult(Base):
@@ -299,7 +378,9 @@ class AIAnalysisResult(Base):
     missing_skills = Column(JSON, default=list, nullable=False)
     suggested_improvements = Column(JSON, default=list, nullable=False)
     cover_letter = Column(Text, nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
     application = relationship("InternshipApplication", back_populates="ai_results")
 
@@ -316,6 +397,10 @@ class InterviewQuestion(Base):
     )
     question = Column(Text, nullable=False)
     answer_hint = Column(Text, nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
-    application = relationship("InternshipApplication", back_populates="interview_questions")
+    application = relationship(
+        "InternshipApplication", back_populates="interview_questions"
+    )

@@ -22,7 +22,9 @@ def dashboard_stats(
     )
     status_counts = {status: 0 for status in schemas.APPLICATION_STATUS_VALUES}
     for application in applications:
-        status_counts[application.application_status] = status_counts.get(application.application_status, 0) + 1
+        status_counts[application.application_status] = (
+            status_counts.get(application.application_status, 0) + 1
+        )
 
     document_count = (
         db.query(models.Document)
