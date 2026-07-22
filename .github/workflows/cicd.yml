@@ -284,7 +284,7 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Set up kubectl
-        uses: azure/setup-kubectl@v4
+        uses: azure/setup-kubectl@v5
 
       - name: Build, push and deploy
         env:
