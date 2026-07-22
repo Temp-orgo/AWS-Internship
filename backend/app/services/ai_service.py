@@ -68,9 +68,7 @@ def calculate_text_similarity(cv_text: str, job_description: str) -> float:
         return 0.0
 
 
-def build_suggested_improvements(
-    missing_skills: list[str], matched_skills: list[str]
-) -> list[str]:
+def build_suggested_improvements(missing_skills: list[str], matched_skills: list[str]) -> list[str]:
     suggestions: list[str] = []
     if missing_skills:
         suggestions.append(

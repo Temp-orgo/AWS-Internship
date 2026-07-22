@@ -4,11 +4,11 @@ from datetime import datetime, timedelta
 from app.core.security import get_password_hash
 from app.db.database import Base, SessionLocal, engine
 from app.db.models import (
-    User,
-    InternshipApplication,
-    Company,
-    JobPosting,
     CandidateProfile,
+    Company,
+    InternshipApplication,
+    JobPosting,
+    User,
 )
 
 
@@ -119,18 +119,21 @@ def run() -> None:
                     company_id=company.id,
                     created_by_user_id=hr_user.id,
                     title=f"{random.choice(titles)} - Batch {i}",
-                    description="We are looking for enthusiastic interns to join our amazing team. You will work on cutting-edge technologies.",
-                    requirements="Experience with Python, JavaScript, or similar technologies. Strong problem-solving skills.",
-                    location=random.choice(locations),
-                    employment_type=random.choice(
-                        ["internship", "full_time", "part_time"]
+                    description=(
+                        "We are looking for enthusiastic interns to join our amazing team. "
+                        "You will work on cutting-edge technologies."
                     ),
+                    requirements=(
+                        "Experience with Python, JavaScript, or similar technologies. "
+                        "Strong problem-solving skills."
+                    ),
+                    location=random.choice(locations),
+                    employment_type=random.choice(["internship", "full_time", "part_time"]),
                     work_mode=random.choice(["onsite", "hybrid", "remote"]),
                     salary_min=random.randint(4000, 6000),
                     salary_max=random.randint(6000, 9000),
                     status="published",
-                    deadline=datetime.now().date()
-                    + timedelta(days=random.randint(10, 90)),
+                    deadline=datetime.now().date() + timedelta(days=random.randint(10, 90)),
                 )
                 db.add(job)
             db.commit()
@@ -156,10 +159,12 @@ def run() -> None:
                     user_id=candidate.id,
                     company_name=random.choice(companies),
                     position_title=f"{random.choice(titles)} #{i}",
-                    job_description="Standard software engineering role focusing on backend systems and API design.",
+                    job_description=(
+                        "Standard software engineering role focusing on "
+                        "backend systems and API design."
+                    ),
                     application_status=random.choice(statuses),
-                    deadline=datetime.now().date()
-                    + timedelta(days=random.randint(5, 60)),
+                    deadline=datetime.now().date() + timedelta(days=random.randint(5, 60)),
                     notes=f"Application {i} note. Prepared resume and cover letter.",
                 )
                 db.add(app)

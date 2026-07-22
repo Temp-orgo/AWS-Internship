@@ -5,9 +5,9 @@ Revises: 0001_initial
 Create Date: 2026-06-09
 """
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 revision = "0002_two_sided_platform"
 down_revision = "0001_initial"
@@ -22,9 +22,7 @@ def upgrade() -> None:
     if "role" not in user_columns:
         op.add_column(
             "users",
-            sa.Column(
-                "role", sa.String(length=20), nullable=False, server_default="candidate"
-            ),
+            sa.Column("role", sa.String(length=20), nullable=False, server_default="candidate"),
         )
 
     op.create_table(
@@ -56,9 +54,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
-        op.f("ix_candidate_profiles_id"), "candidate_profiles", ["id"], unique=False
-    )
+    op.create_index(op.f("ix_candidate_profiles_id"), "candidate_profiles", ["id"], unique=False)
     op.create_index(
         op.f("ix_candidate_profiles_user_id"),
         "candidate_profiles",
@@ -92,9 +88,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(op.f("ix_companies_id"), "companies", ["id"], unique=False)
-    op.create_index(
-        op.f("ix_companies_owner_user_id"), "companies", ["owner_user_id"], unique=True
-    )
+    op.create_index(op.f("ix_companies_owner_user_id"), "companies", ["owner_user_id"], unique=True)
 
     op.create_table(
         "job_postings",
@@ -125,9 +119,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.ForeignKeyConstraint(["company_id"], ["companies.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(
-            ["created_by_user_id"], ["users.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["created_by_user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
@@ -161,12 +153,8 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(
-            ["candidate_user_id"], ["users.id"], ondelete="CASCADE"
-        ),
-        sa.ForeignKeyConstraint(
-            ["job_posting_id"], ["job_postings.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["candidate_user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["job_posting_id"], ["job_postings.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
             "job_posting_id",
@@ -180,9 +168,7 @@ def upgrade() -> None:
         ["candidate_user_id"],
         unique=False,
     )
-    op.create_index(
-        op.f("ix_job_applications_id"), "job_applications", ["id"], unique=False
-    )
+    op.create_index(op.f("ix_job_applications_id"), "job_applications", ["id"], unique=False)
     op.create_index(
         op.f("ix_job_applications_job_posting_id"),
         "job_applications",
@@ -246,9 +232,7 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(
-            ["changed_by_user_id"], ["users.id"], ondelete="SET NULL"
-        ),
+        sa.ForeignKeyConstraint(["changed_by_user_id"], ["users.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(
             ["job_application_id"], ["job_applications.id"], ondelete="CASCADE"
         ),
@@ -293,22 +277,16 @@ def downgrade() -> None:
         op.f("ix_job_application_documents_job_application_id"),
         table_name="job_application_documents",
     )
-    op.drop_index(
-        op.f("ix_job_application_documents_id"), table_name="job_application_documents"
-    )
+    op.drop_index(op.f("ix_job_application_documents_id"), table_name="job_application_documents")
     op.drop_index(
         op.f("ix_job_application_documents_document_id"),
         table_name="job_application_documents",
     )
     op.drop_table("job_application_documents")
 
-    op.drop_index(
-        op.f("ix_job_applications_job_posting_id"), table_name="job_applications"
-    )
+    op.drop_index(op.f("ix_job_applications_job_posting_id"), table_name="job_applications")
     op.drop_index(op.f("ix_job_applications_id"), table_name="job_applications")
-    op.drop_index(
-        op.f("ix_job_applications_candidate_user_id"), table_name="job_applications"
-    )
+    op.drop_index(op.f("ix_job_applications_candidate_user_id"), table_name="job_applications")
     op.drop_table("job_applications")
 
     op.drop_index(op.f("ix_job_postings_id"), table_name="job_postings")
@@ -320,9 +298,7 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_companies_id"), table_name="companies")
     op.drop_table("companies")
 
-    op.drop_index(
-        op.f("ix_candidate_profiles_user_id"), table_name="candidate_profiles"
-    )
+    op.drop_index(op.f("ix_candidate_profiles_user_id"), table_name="candidate_profiles")
     op.drop_index(op.f("ix_candidate_profiles_id"), table_name="candidate_profiles")
     op.drop_table("candidate_profiles")
 

@@ -1,4 +1,5 @@
 import pytest
+
 from app.core.password_validation import validate_password_complexity
 
 

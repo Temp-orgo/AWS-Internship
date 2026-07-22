@@ -8,9 +8,7 @@ from sqlalchemy import inspect, text
 from app.core.config import get_settings
 from app.core.logging_config import setup_logging
 from app.db.database import Base, engine
-from app.routers import ai, applications, auth, dashboard, documents
-from app.routers import candidate, companies, hr, jobs
-
+from app.routers import ai, applications, auth, candidate, companies, dashboard, documents, hr, jobs
 
 setup_logging()
 settings = get_settings()
@@ -47,13 +45,15 @@ def create_tables_for_local_mvp() -> None:
                 if engine.dialect.name == "sqlite":
                     connection.execute(
                         text(
-                            "ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'candidate'"
+                            "ALTER TABLE users ADD COLUMN role "
+                            "VARCHAR(20) NOT NULL DEFAULT 'candidate'"
                         )
                     )
                 else:
                     connection.execute(
                         text(
-                            "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'candidate'"
+                            "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+                            "role VARCHAR(20) NOT NULL DEFAULT 'candidate'"
                         )
                     )
 

@@ -5,9 +5,9 @@ Revises:
 Create Date: 2026-06-09
 """
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 revision = "0001_initial"
 down_revision = None
@@ -100,9 +100,7 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_index(op.f("ix_documents_id"), "documents", ["id"], unique=False)
-    op.create_index(
-        op.f("ix_documents_user_id"), "documents", ["user_id"], unique=False
-    )
+    op.create_index(op.f("ix_documents_user_id"), "documents", ["user_id"], unique=False)
 
     op.create_table(
         "ai_analysis_results",
@@ -132,9 +130,7 @@ def upgrade() -> None:
         ["application_id"],
         unique=False,
     )
-    op.create_index(
-        op.f("ix_ai_analysis_results_id"), "ai_analysis_results", ["id"], unique=False
-    )
+    op.create_index(op.f("ix_ai_analysis_results_id"), "ai_analysis_results", ["id"], unique=False)
 
     op.create_table(
         "interview_questions",
@@ -159,32 +155,22 @@ def upgrade() -> None:
         ["application_id"],
         unique=False,
     )
-    op.create_index(
-        op.f("ix_interview_questions_id"), "interview_questions", ["id"], unique=False
-    )
+    op.create_index(op.f("ix_interview_questions_id"), "interview_questions", ["id"], unique=False)
 
 
 def downgrade() -> None:
     op.drop_index(op.f("ix_interview_questions_id"), table_name="interview_questions")
-    op.drop_index(
-        op.f("ix_interview_questions_application_id"), table_name="interview_questions"
-    )
+    op.drop_index(op.f("ix_interview_questions_application_id"), table_name="interview_questions")
     op.drop_table("interview_questions")
     op.drop_index(op.f("ix_ai_analysis_results_id"), table_name="ai_analysis_results")
-    op.drop_index(
-        op.f("ix_ai_analysis_results_application_id"), table_name="ai_analysis_results"
-    )
+    op.drop_index(op.f("ix_ai_analysis_results_application_id"), table_name="ai_analysis_results")
     op.drop_table("ai_analysis_results")
     op.drop_index(op.f("ix_documents_user_id"), table_name="documents")
     op.drop_index(op.f("ix_documents_id"), table_name="documents")
     op.drop_index(op.f("ix_documents_application_id"), table_name="documents")
     op.drop_table("documents")
-    op.drop_index(
-        op.f("ix_internship_applications_user_id"), table_name="internship_applications"
-    )
-    op.drop_index(
-        op.f("ix_internship_applications_id"), table_name="internship_applications"
-    )
+    op.drop_index(op.f("ix_internship_applications_user_id"), table_name="internship_applications")
+    op.drop_index(op.f("ix_internship_applications_id"), table_name="internship_applications")
     op.drop_table("internship_applications")
     op.drop_index(op.f("ix_users_id"), table_name="users")
     op.drop_index(op.f("ix_users_email"), table_name="users")

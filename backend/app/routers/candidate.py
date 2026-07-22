@@ -12,7 +12,6 @@ from app.routers.platform_helpers import (
     serialize_job_application_summary,
 )
 
-
 router = APIRouter(prefix="/candidate", tags=["candidate"])
 
 
@@ -44,7 +43,7 @@ def update_candidate_profile(
         setattr(profile, field, value)
 
     if payload.full_name is not None:
-        setattr(current_user, "full_name", payload.full_name)
+        current_user.full_name = payload.full_name
 
     db.commit()
     db.refresh(profile)
@@ -73,9 +72,7 @@ def candidate_dashboard(
     job_applications = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(
-                models.JobPosting.company
-            ),
+            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
             joinedload(models.JobApplication.attached_documents),
         )
         .filter(models.JobApplication.candidate_user_id == current_user.id)
@@ -102,7 +99,10 @@ def candidate_dashboard(
             upcoming_deadlines.append(
                 {
                     "type": "job",
-                    "label": f"{job_application.job_posting.company.name} - {job_application.job_posting.title}",
+                    "label": (
+                        f"{job_application.job_posting.company.name} "
+                        f"- {job_application.job_posting.title}"
+                    ),
                     "deadline": deadline,
                     "status": job_application.status,
                 }
@@ -115,8 +115,7 @@ def candidate_dashboard(
         "recent_documents": recent_documents,
         "upcoming_deadlines": upcoming_deadlines[:5],
         "recent_job_applications": [
-            serialize_job_application_summary(application)
-            for application in job_applications[:5]
+            serialize_job_application_summary(application) for application in job_applications[:5]
         ],
     }
 
@@ -129,18 +128,14 @@ def list_candidate_job_applications(
     applications = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(
-                models.JobPosting.company
-            ),
+            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
             joinedload(models.JobApplication.attached_documents),
         )
         .filter(models.JobApplication.candidate_user_id == current_user.id)
         .order_by(models.JobApplication.submitted_at.desc())
         .all()
     )
-    return [
-        serialize_job_application_summary(application) for application in applications
-    ]
+    return [serialize_job_application_summary(application) for application in applications]
 
 
 @router.get(
@@ -155,9 +150,7 @@ def get_candidate_job_application(
     application = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(
-                models.JobPosting.company
-            ),
+            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
             joinedload(models.JobApplication.attached_documents).joinedload(
                 models.JobApplicationDocument.document
             ),
@@ -187,9 +180,7 @@ def withdraw_candidate_job_application(
     application = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(
-                models.JobPosting.company
-            ),
+            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
             joinedload(models.JobApplication.attached_documents).joinedload(
                 models.JobApplicationDocument.document
             ),
@@ -205,12 +196,10 @@ def withdraw_candidate_job_application(
             status_code=403, detail="You do not have access to this job application"
         )
     if application.status in {"offered", "rejected", "withdrawn"}:
-        raise HTTPException(
-            status_code=400, detail="This application can no longer be withdrawn"
-        )
+        raise HTTPException(status_code=400, detail="This application can no longer be withdrawn")
 
     old_status = application.status
-    setattr(application, "status", "withdrawn")
+    application.status = "withdrawn"
     history = models.ApplicationStatusHistory(
         job_application_id=application.id,
         old_status=old_status,
@@ -224,9 +213,7 @@ def withdraw_candidate_job_application(
     refreshed = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(
-                models.JobPosting.company
-            ),
+            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
             joinedload(models.JobApplication.attached_documents).joinedload(
                 models.JobApplicationDocument.document
             ),

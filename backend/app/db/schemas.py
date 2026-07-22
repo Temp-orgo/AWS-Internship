@@ -12,7 +12,6 @@ from pydantic import (
 
 from app.core.password_validation import validate_password_complexity
 
-
 APPLICATION_STATUS_VALUES = [
     "Saved",
     "Applied",
@@ -37,9 +36,7 @@ JOB_APPLICATION_STATUS_VALUES = [
     "withdrawn",
 ]
 
-ApplicationStatus = Literal[
-    "Saved", "Applied", "Interview", "Offer", "Rejected", "Accepted"
-]
+ApplicationStatus = Literal["Saved", "Applied", "Interview", "Offer", "Rejected", "Accepted"]
 DocumentType = Literal["CV", "Transcript", "Certificate", "Other"]
 UserRole = Literal["candidate", "hr", "admin"]
 JobPostingStatus = Literal["draft", "published", "closed"]

@@ -8,9 +8,7 @@ from app.dependencies import require_company_owner_or_member, require_role
 router = APIRouter(prefix="/companies", tags=["companies"])
 
 
-@router.post(
-    "", response_model=schemas.CompanyRead, status_code=status.HTTP_201_CREATED
-)
+@router.post("", response_model=schemas.CompanyRead, status_code=status.HTTP_201_CREATED)
 def create_company(
     payload: schemas.CompanyCreate,
     db: Session = Depends(get_db),
@@ -20,9 +18,7 @@ def create_company(
         db.query(models.Company).filter(models.Company.owner_user_id == current_user.id).first()
     )
     if existing:
-        raise HTTPException(
-            status_code=400, detail="You already have a company profile"
-        )
+        raise HTTPException(status_code=400, detail="You already have a company profile")
 
     company = models.Company(owner_user_id=current_user.id, **payload.model_dump())
     db.add(company)

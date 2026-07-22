@@ -16,15 +16,12 @@ from app.routers.platform_helpers import (
 )
 from app.services.storage_service import StorageService
 
-
 router = APIRouter(prefix="/hr", tags=["hr"])
 
 
 def _get_hr_company_or_404(db: Session, current_user: models.User) -> models.Company:
     company = (
-        db.query(models.Company)
-        .filter(models.Company.owner_user_id == current_user.id)
-        .first()
+        db.query(models.Company).filter(models.Company.owner_user_id == current_user.id).first()
     )
     if not company:
         raise HTTPException(status_code=404, detail="Company not found")
@@ -37,9 +34,7 @@ def hr_dashboard(
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
     company = (
-        db.query(models.Company)
-        .filter(models.Company.owner_user_id == current_user.id)
-        .first()
+        db.query(models.Company).filter(models.Company.owner_user_id == current_user.id).first()
     )
     if not company:
         return {
@@ -50,11 +45,7 @@ def hr_dashboard(
             "recent_applications": [],
         }
 
-    jobs = (
-        db.query(models.JobPosting)
-        .filter(models.JobPosting.company_id == company.id)
-        .all()
-    )
+    jobs = db.query(models.JobPosting).filter(models.JobPosting.company_id == company.id).all()
     job_ids = [job.id for job in jobs]
     applications = []
     if job_ids:
@@ -93,9 +84,7 @@ def hr_dashboard(
     }
 
 
-@router.post(
-    "/jobs", response_model=schemas.JobPostingRead, status_code=status.HTTP_201_CREATED
-)
+@router.post("/jobs", response_model=schemas.JobPostingRead, status_code=status.HTTP_201_CREATED)
 def create_hr_job(
     payload: schemas.JobPostingCreate,
     db: Session = Depends(get_db),
@@ -196,7 +185,7 @@ def update_hr_job_status(
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
     job = require_job_owner(job_id, db, current_user)
-    setattr(job, "status", payload.status)
+    job.status = payload.status
     db.commit()
     db.refresh(job)
     refreshed = (
@@ -209,9 +198,7 @@ def update_hr_job_status(
     return serialize_job_posting(refreshed)
 
 
-@router.get(
-    "/jobs/{job_id}/applications", response_model=list[schemas.HRApplicantSummaryRead]
-)
+@router.get("/jobs/{job_id}/applications", response_model=list[schemas.HRApplicantSummaryRead])
 def list_hr_job_applications(
     job_id: int,
     db: Session = Depends(get_db),
@@ -243,9 +230,7 @@ def list_hr_job_applications(
     ]
 
 
-@router.get(
-    "/applications/{application_id}", response_model=schemas.HRJobApplicationDetailRead
-)
+@router.get("/applications/{application_id}", response_model=schemas.HRJobApplicationDetailRead)
 def get_hr_application_detail(
     application_id: int,
     db: Session = Depends(get_db),
@@ -255,9 +240,7 @@ def get_hr_application_detail(
     loaded = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(
-                models.JobPosting.company
-            ),
+            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
             joinedload(models.JobApplication.candidate_user).joinedload(
                 models.User.candidate_profile
             ),
@@ -287,7 +270,7 @@ def update_hr_application_status(
         raise HTTPException(status_code=400, detail="HR cannot set status to withdrawn")
     application = require_hr_job_application(application_id, db, current_user)
     old_status = application.status
-    setattr(application, "status", payload.status)
+    application.status = payload.status
     db.add(
         models.ApplicationStatusHistory(
             job_application_id=application.id,
@@ -301,9 +284,7 @@ def update_hr_application_status(
     loaded = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.job_posting).joinedload(
-                models.JobPosting.company
-            ),
+            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
             joinedload(models.JobApplication.candidate_user).joinedload(
                 models.User.candidate_profile
             ),
@@ -343,9 +324,7 @@ def list_hr_application_documents(
     return [serialize_attached_document(link) for link in loaded.attached_documents]
 
 
-@router.get(
-    "/documents/{document_id}/download-url", response_model=schemas.DocumentDownloadUrl
-)
+@router.get("/documents/{document_id}/download-url", response_model=schemas.DocumentDownloadUrl)
 def get_hr_document_download_url(
     document_id: int,
     db: Session = Depends(get_db),
@@ -355,8 +334,7 @@ def get_hr_document_download_url(
         db.query(models.JobApplicationDocument)
         .join(
             models.JobApplication,
-            models.JobApplicationDocument.job_application_id
-            == models.JobApplication.id,
+            models.JobApplicationDocument.job_application_id == models.JobApplication.id,
         )
         .join(
             models.JobPosting,

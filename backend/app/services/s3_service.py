@@ -11,9 +11,7 @@ from app.core.config import get_settings
 
 def _s3_client():
     settings = get_settings()
-    endpoint_url = (
-        settings.S3_ENDPOINT_URL.strip() if settings.S3_ENDPOINT_URL else None
-    )
+    endpoint_url = settings.S3_ENDPOINT_URL.strip() if settings.S3_ENDPOINT_URL else None
     kwargs = {
         "region_name": settings.AWS_REGION,
         "endpoint_url": endpoint_url or None,
