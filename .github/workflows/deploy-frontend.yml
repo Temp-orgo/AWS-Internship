@@ -43,4 +43,4 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Build and deploy frontend
-        run: bash scripts/ci/deploy-frontend.sh
+        run: bash scripts/deploy-frontend.sh

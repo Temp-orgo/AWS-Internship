@@ -47,7 +47,7 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: bash scripts/ci/compute-gitleaks-range.sh
+        run: bash scripts/compute-gitleaks-range.sh
 
       - name: Run infra checks
         env:
