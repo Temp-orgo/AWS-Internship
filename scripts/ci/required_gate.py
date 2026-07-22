@@ -11,17 +11,17 @@ def main():
         "smoke_test": os.environ.get("SMOKE_TEST_RESULT"),
         "security": os.environ.get("SECURITY_RESULT"),
     }
-    
+
     failed = False
     for job, result in results.items():
         if result and result.lower() not in ["success", "skipped"]:
             print(f"Error: Job '{job}' failed with result '{result}'")
             failed = True
-            
+
     if failed:
         print("Required gate failed.")
         sys.exit(1)
-        
+
     print("All required checks passed successfully.")
 
 if __name__ == "__main__":

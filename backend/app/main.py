@@ -1,13 +1,15 @@
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.logging_config import setup_logging
 from app.db.database import Base, engine
+from app.dependencies import get_db
 from app.routers import ai, applications, auth, candidate, companies, dashboard, documents, hr, jobs
 
 setup_logging()
@@ -61,6 +63,26 @@ def create_tables_for_local_mvp() -> None:
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.get("/health/live", include_in_schema=False)
+def liveness():
+    return {
+        "status": "alive",
+        "service": "internship-api",
+    }
+
+
+@app.get("/health/ready", include_in_schema=False)
+def readiness(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {
+        "status": "ready",
+        "service": "internship-api",
+        "dependencies": {
+            "postgres": True,
+        },
+    }
 
 
 app.include_router(auth.router)
