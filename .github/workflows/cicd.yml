@@ -39,7 +39,7 @@ jobs:
       LOCAL_UPLOAD_DIR: .test_uploads
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -57,7 +57,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -75,7 +75,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -93,7 +93,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -118,7 +118,7 @@ jobs:
       KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -143,7 +143,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run smoke test
         run: bash scripts/ci/smoke-test.sh
@@ -165,7 +165,7 @@ jobs:
       TRIVY_IMAGE: aquasec/trivy:0.72.0
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run security scans
         run: python scripts/ci/security_scan.py
@@ -196,7 +196,7 @@ jobs:
       SECURITY_RESULT: ${{ needs.security.result }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Evaluate required checks
         run: python scripts/ci/required_gate.py
@@ -222,7 +222,7 @@ jobs:
       VITE_CHAT_API_BASE_URL: ${{ vars.VITE_CHAT_API_BASE_URL || 'https://realtime.example.com' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -271,7 +271,7 @@ jobs:
       S3_PUBLIC_BASE_URL: ${{ vars.S3_PUBLIC_BASE_URL }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
