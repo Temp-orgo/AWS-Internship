@@ -1,42 +1,53 @@
 import { FileText } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 
-import { getErrorMessage, resolveApiUrl } from "../api/client";
-import {
-  getHrApplication,
-  getHrDocumentDownloadUrl,
-  updateHrApplicationStatus
-} from "../api/hr";
+import { normalizeMutationError, resolveApiUrl } from "../api/client";
+import { isIdempotencyReplay } from "../api/idempotency";
+import { advanceApplication, getHrApplication, getHrDocumentDownloadUrl, rejectApplication } from "../api/hr";
 import { Alert } from "../components/Alert";
 import { StatusBadge } from "../components/StatusBadge";
-import { JOB_APPLICATION_STATUSES } from "../constants";
+import { useIdempotencyKeys } from "../hooks/useIdempotencyKeys";
+
+const applicationStages = ["submitted", "under_review", "shortlisted", "interview", "offered"];
+const rejectableStatuses = new Set(["submitted", "under_review", "shortlisted", "interview"]);
+
+function nextApplicationStage(status) {
+  const index = applicationStages.indexOf(status);
+  if (index < 0 || index >= applicationStages.length - 1) return null;
+  return applicationStages[index + 1];
+}
 
 export function HrApplicationDetail() {
   const { applicationId } = useParams();
   const [application, setApplication] = useState(null);
-  const [status, setStatus] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
+  const pendingCommandRef = useRef("");
+  const [pendingCommand, setPendingCommand] = useState("");
   const [activeDocumentId, setActiveDocumentId] = useState(null);
+  const { getKey, clearKey } = useIdempotencyKeys();
+
+  async function loadApplication({ clearMessage = true } = {}) {
+    if (clearMessage) {
+      setError("");
+      setSuccess("");
+    }
+    try {
+      const response = await getHrApplication(applicationId);
+      setApplication(response.data);
+      return response.data;
+    } catch (err) {
+      setError(normalizeMutationError(err).message);
+      return null;
+    } finally {
+      setIsLoading(false);
+    }
+  }
 
   useEffect(() => {
-    async function loadApplication() {
-      setError("");
-      try {
-        const response = await getHrApplication(applicationId);
-        setApplication(response.data);
-        setStatus(response.data.status);
-      } catch (err) {
-        setError(getErrorMessage(err));
-      } finally {
-        setIsLoading(false);
-      }
-    }
-
     loadApplication();
   }, [applicationId]);
 
@@ -47,34 +58,77 @@ export function HrApplicationDetail() {
       const response = await getHrDocumentDownloadUrl(documentId);
       window.open(resolveApiUrl(response.data.download_url), "_blank", "noopener,noreferrer");
     } catch (err) {
-      setError(getErrorMessage(err));
+      setError(normalizeMutationError(err).message);
     } finally {
       setActiveDocumentId(null);
     }
   }
 
-  async function handleStatusSubmit(event) {
+  async function handleWorkflowSubmit(event, command) {
     event.preventDefault();
+    if (pendingCommandRef.current) return;
+    if (!application?.version) {
+      setError("Refresh this application before changing workflow state.");
+      return;
+    }
+    const targetStage = command === "advance" ? nextApplicationStage(application.status) : null;
+    if (command === "advance" && !targetStage) return;
+    if (
+      command === "reject" &&
+      !window.confirm("Reject this application? This records a terminal status for the candidate.")
+    ) {
+      return;
+    }
+    const actionId = `application:${application.id}:${command}`;
+    const idempotencyKey = getKey(actionId);
     setError("");
     setSuccess("");
-    setIsSaving(true);
+    pendingCommandRef.current = command;
+    setPendingCommand(command);
     try {
-      const response = await updateHrApplicationStatus(applicationId, {
-        status,
-        note: note || null
-      });
+      const response =
+        command === "advance"
+          ? await advanceApplication(
+              applicationId,
+              {
+                expectedVersion: application.version,
+                targetStage,
+                note: note || null
+              },
+              idempotencyKey
+            )
+          : await rejectApplication(
+              applicationId,
+              {
+                expectedVersion: application.version,
+                reason: note || null
+              },
+              idempotencyKey
+            );
+      clearKey(actionId);
       setApplication(response.data);
-      setStatus(response.data.status);
       setNote("");
-      setSuccess("Applicant status updated.");
+      const baseMessage =
+        command === "advance"
+          ? `Application advanced to ${targetStage}.`
+          : "Application rejected.";
+      setSuccess(isIdempotencyReplay(response) ? `${baseMessage} Retry completed.` : baseMessage);
     } catch (err) {
-      setError(getErrorMessage(err));
+      const mutationError = normalizeMutationError(err);
+      if (mutationError.type !== "network") clearKey(actionId);
+      if (["stale", "invalid-transition"].includes(mutationError.type)) {
+        await loadApplication({ clearMessage: false });
+      }
+      setError(mutationError.message);
     } finally {
-      setIsSaving(false);
+      pendingCommandRef.current = "";
+      setPendingCommand("");
     }
   }
 
   if (isLoading) return <p className="text-sm text-zinc-500">Loading applicant detail</p>;
+  const nextStage = application ? nextApplicationStage(application.status) : null;
+  const canReject = application ? rejectableStatuses.has(application.status) : false;
 
   return (
     <div className="space-y-6">
@@ -158,31 +212,46 @@ export function HrApplicationDetail() {
               </section>
 
               <section className="rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
-                <h2 className="text-base font-semibold text-zinc-950">Update status</h2>
-                <form onSubmit={handleStatusSubmit} className="mt-4 space-y-4">
-                  <select
-                    value={status}
-                    onChange={(event) => setStatus(event.target.value)}
-                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
-                  >
-                    {JOB_APPLICATION_STATUSES.filter((value) => value !== "withdrawn").map((value) => (
-                      <option key={value} value={value}>{value}</option>
-                    ))}
-                  </select>
+                <h2 className="text-base font-semibold text-zinc-950">Workflow actions</h2>
+                <form className="mt-4 space-y-4">
+                  <p className="text-sm text-zinc-600">
+                    Current state: <span className="font-semibold text-zinc-950">{application.status}</span>, version{" "}
+                    <span className="font-semibold text-zinc-950">{application.version}</span>.
+                  </p>
                   <textarea
                     rows="4"
                     value={note}
                     onChange={(event) => setNote(event.target.value)}
-                    placeholder="Optional internal note for this status change"
+                    placeholder="Optional internal note or rejection reason"
                     className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
                   />
-                  <button
-                    type="submit"
-                    disabled={isSaving}
-                    className="rounded-lg bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isSaving ? "Saving" : "Save status"}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    {nextStage && (
+                      <button
+                        type="button"
+                        onClick={(event) => handleWorkflowSubmit(event, "advance")}
+                        disabled={Boolean(pendingCommand)}
+                        className="rounded-lg bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {pendingCommand === "advance" ? "Advancing" : `Advance to ${nextStage}`}
+                      </button>
+                    )}
+                    {canReject && (
+                      <button
+                        type="button"
+                        onClick={(event) => handleWorkflowSubmit(event, "reject")}
+                        disabled={Boolean(pendingCommand)}
+                        className="rounded-lg border border-rose-200 px-4 py-2.5 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {pendingCommand === "reject" ? "Rejecting" : "Reject"}
+                      </button>
+                    )}
+                    {!nextStage && !canReject && (
+                      <p className="text-sm text-zinc-500">
+                        No workflow commands are available for this terminal state.
+                      </p>
+                    )}
+                  </div>
                 </form>
               </section>
 

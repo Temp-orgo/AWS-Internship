@@ -1,4 +1,5 @@
 import { api } from "./client";
+import { idempotencyHeaders } from "./idempotency";
 
 export async function getCandidateProfile() {
   return api.get("/candidate/profile");
@@ -24,6 +25,10 @@ export async function getCandidateJobApplication(applicationId) {
   return api.get(`/candidate/job-applications/${applicationId}`);
 }
 
-export async function withdrawCandidateJobApplication(applicationId) {
-  return api.patch(`/candidate/job-applications/${applicationId}/withdraw`);
+export async function withdrawApplication(applicationId, expectedVersion, idempotencyKey) {
+  return api.post(
+    `/candidate/job-applications/${applicationId}/withdraw`,
+    { expectedVersion },
+    idempotencyHeaders(idempotencyKey)
+  );
 }

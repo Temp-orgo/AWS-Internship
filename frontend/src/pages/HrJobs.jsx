@@ -1,27 +1,83 @@
 import { Edit, Eye, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { getErrorMessage } from "../api/client";
-import { deleteHrJob, getHrJobs, updateHrJobStatus } from "../api/hr";
+import { normalizeMutationError } from "../api/client";
+import { isIdempotencyReplay } from "../api/idempotency";
+import {
+  archiveJob,
+  closeJob,
+  deleteDraftJob,
+  getHrJobs,
+  publishJob,
+  reopenJob
+} from "../api/hr";
 import { Alert } from "../components/Alert";
 import { StatusBadge } from "../components/StatusBadge";
+import { useIdempotencyKeys } from "../hooks/useIdempotencyKeys";
+
+const jobCommandConfig = {
+  publish: {
+    label: "Publish",
+    pendingLabel: "Publishing",
+    success: "Job published.",
+    run: publishJob
+  },
+  close: {
+    label: "Close",
+    pendingLabel: "Closing",
+    success: "Job closed.",
+    run: closeJob
+  },
+  reopen: {
+    label: "Reopen",
+    pendingLabel: "Reopening",
+    success: "Job reopened.",
+    run: reopenJob
+  },
+  archive: {
+    label: "Archive",
+    pendingLabel: "Archiving",
+    success: "Job archived as closed.",
+    run: archiveJob
+  },
+  "delete-draft": {
+    label: "Delete draft",
+    pendingLabel: "Deleting",
+    success: "Draft deleted.",
+    run: deleteDraftJob
+  }
+};
+
+function commandsForJob(job) {
+  if (job.status === "draft") return ["publish", "delete-draft"];
+  if (job.status === "published") return ["close", "archive"];
+  if (job.status === "closed") return ["reopen"];
+  return [];
+}
 
 export function HrJobs() {
   const [jobs, setJobs] = useState([]);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const pendingActionsRef = useRef(new Set());
+  const [pendingActions, setPendingActions] = useState({});
+  const { getKey, clearKey } = useIdempotencyKeys();
 
-  async function loadJobs() {
-    setError("");
-    setIsLoading(true);
+  async function loadJobs({ clearMessage = true, showLoading = true } = {}) {
+    if (clearMessage) {
+      setError("");
+      setSuccess("");
+    }
+    if (showLoading) setIsLoading(true);
     try {
       const response = await getHrJobs();
       setJobs(response.data);
     } catch (err) {
-      setError(getErrorMessage(err));
+      setError(normalizeMutationError(err).message);
     } finally {
-      setIsLoading(false);
+      if (showLoading) setIsLoading(false);
     }
   }
 
@@ -29,25 +85,67 @@ export function HrJobs() {
     loadJobs();
   }, []);
 
-  async function handleDelete(jobId) {
-    if (!window.confirm("Delete this job posting?")) return;
-    setError("");
-    try {
-      await deleteHrJob(jobId);
-      setJobs((current) => current.filter((job) => job.id !== jobId));
-    } catch (err) {
-      setError(getErrorMessage(err));
+  function setActionPending(actionId, isPending) {
+    if (isPending) {
+      pendingActionsRef.current.add(actionId);
+    } else {
+      pendingActionsRef.current.delete(actionId);
     }
+    setPendingActions(
+      Object.fromEntries([...pendingActionsRef.current].map((pendingActionId) => [pendingActionId, true]))
+    );
   }
 
-  async function handleStatusToggle(job) {
-    const nextStatus = job.status === "published" ? "closed" : "published";
+  function isJobCommandPending(jobId) {
+    return [...pendingActionsRef.current].some((actionId) => actionId.startsWith(`job:${jobId}:`));
+  }
+
+  async function handleJobCommand(job, command) {
+    const config = jobCommandConfig[command];
+    const actionId = `job:${job.id}:${command}`;
+    if (!config || isJobCommandPending(job.id)) return;
+    if (!job.version) {
+      setError("Refresh this job list before changing workflow state.");
+      return;
+    }
+    if (
+      command === "delete-draft" &&
+      !window.confirm(
+        "Permanently delete this draft? Only draft jobs without applications can be deleted."
+      )
+    ) {
+      return;
+    }
+    if (
+      command === "archive" &&
+      !window.confirm("Archive preserves applications and moves this job into the closed lifecycle.")
+    ) {
+      return;
+    }
+    const idempotencyKey = getKey(actionId);
     setError("");
+    setSuccess("");
+    setActionPending(actionId, true);
     try {
-      const response = await updateHrJobStatus(job.id, nextStatus);
-      setJobs((current) => current.map((item) => (item.id === job.id ? response.data : item)));
+      const response = await config.run(job.id, job.version, idempotencyKey);
+      clearKey(actionId);
+      if (command === "delete-draft") {
+        setJobs((current) => current.filter((item) => item.id !== job.id));
+      } else {
+        setJobs((current) =>
+          current.map((item) => (item.id === job.id ? response.data : item))
+        );
+      }
+      setSuccess(isIdempotencyReplay(response) ? `${config.success} Retry completed.` : config.success);
     } catch (err) {
-      setError(getErrorMessage(err));
+      const mutationError = normalizeMutationError(err);
+      if (mutationError.type !== "network") clearKey(actionId);
+      if (["stale", "invalid-transition"].includes(mutationError.type)) {
+        await loadJobs({ clearMessage: false, showLoading: false });
+      }
+      setError(mutationError.message);
+    } finally {
+      setActionPending(actionId, false);
     }
   }
 
@@ -69,6 +167,7 @@ export function HrJobs() {
       </div>
 
       {error && <Alert>{error}</Alert>}
+      {success && <Alert type="success">{success}</Alert>}
 
       <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm">
         {isLoading ? (
@@ -103,28 +202,48 @@ export function HrJobs() {
                         >
                           <Eye className="h-4 w-4" />
                         </Link>
-                        <Link
-                          to={`/hr/jobs/${job.id}/edit`}
-                          className="rounded-lg border border-zinc-200 p-2 text-zinc-700 hover:bg-zinc-100"
-                          aria-label="Edit job"
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleStatusToggle(job)}
-                          className="rounded-lg border border-zinc-200 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100"
-                        >
-                          {job.status === "published" ? "Close" : "Publish"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(job.id)}
-                          className="rounded-lg border border-zinc-200 p-2 text-rose-700 hover:bg-rose-50"
-                          aria-label="Delete job"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        {job.status === "draft" && (
+                          <Link
+                            to={`/hr/jobs/${job.id}/edit`}
+                            className="rounded-lg border border-zinc-200 p-2 text-zinc-700 hover:bg-zinc-100"
+                            aria-label="Edit job"
+                          >
+                            <Edit className="h-4 w-4" />
+                          </Link>
+                        )}
+                        {commandsForJob(job).map((command) => {
+                          const config = jobCommandConfig[command];
+                          const actionId = `job:${job.id}:${command}`;
+                          const isPending = Boolean(pendingActions[actionId]);
+                          const isRowPending = Object.keys(pendingActions).some((pendingId) =>
+                            pendingId.startsWith(`job:${job.id}:`)
+                          );
+                          const isDelete = command === "delete-draft";
+                          return (
+                            <button
+                              key={command}
+                              type="button"
+                              onClick={() => handleJobCommand(job, command)}
+                              disabled={isRowPending}
+                              className={`rounded-lg border px-3 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${
+                                isDelete
+                                  ? "border-rose-200 text-rose-700 hover:bg-rose-50"
+                                  : "border-zinc-200 text-zinc-700 hover:bg-zinc-100"
+                              }`}
+                            >
+                              {isDelete && !isPending ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  {config.label}
+                                </span>
+                              ) : isPending ? (
+                                config.pendingLabel
+                              ) : (
+                                config.label
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     </td>
                   </tr>

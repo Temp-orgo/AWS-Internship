@@ -1,4 +1,5 @@
 import { api } from "./client";
+import { idempotencyHeaders } from "./idempotency";
 
 function normalizeFilterValue(value) {
   if (typeof value !== "string") {
@@ -22,6 +23,6 @@ export async function getJob(jobId) {
   return api.get(`/jobs/${jobId}`);
 }
 
-export async function applyToJob(jobId, payload) {
-  return api.post(`/jobs/${jobId}/apply`, payload);
+export async function applyToJob(jobId, payload, idempotencyKey) {
+  return api.post(`/jobs/${jobId}/apply`, payload, idempotencyHeaders(idempotencyKey));
 }

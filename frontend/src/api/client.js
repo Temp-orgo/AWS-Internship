@@ -1,6 +1,6 @@
 import axios from "axios";
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8001";
+export const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL || "http://localhost:8001";
 export const TOKEN_KEY = "internship_tracker_token";
 export const STORAGE_KEY_PREFIX = "internship_tracker_";
 export const AUTH_EXPIRED_EVENT = "internship_tracker_auth_expired";
@@ -79,31 +79,108 @@ api.interceptors.response.use(
 );
 
 export function getErrorMessage(error) {
+  return normalizeMutationError(error).message;
+}
+
+export function normalizeMutationError(error) {
+  if (!error?.response) {
+    return {
+      type: "network",
+      retryable: true,
+      message: "Network error. Check your connection and try again."
+    };
+  }
+
+  const { status, data } = error.response;
   const detail = error?.response?.data?.detail;
 
-  if (error?.response?.status === 401) {
+  if (status === 401) {
     if (isAuthEndpoint(error.config?.url)) {
-      return typeof detail === "string" ? detail : "Incorrect email or password.";
+      return {
+        type: "unauthorized",
+        message: typeof detail === "string" ? detail : "Incorrect email or password."
+      };
     }
-    return "Your session expired. Please sign in again.";
+    return { type: "unauthorized", message: "Your session expired. Please sign in again." };
   }
-  if (error?.response?.status === 403) {
-    return "You do not have permission to do that.";
+  if (status === 403) {
+    return { type: "forbidden", message: "You do not have permission to do that." };
+  }
+  if (status === 404) {
+    return { type: "not-found", message: messageFromDetail(detail) || "Resource not found." };
   }
   if (Array.isArray(detail)) {
-    return detail
-      .map((item) => {
-        if (typeof item === "string") return item;
-        const location = Array.isArray(item?.loc) ? item.loc.at(-1) : null;
-        return location ? `${location}: ${item?.msg || "Invalid value"}` : item?.msg || "Invalid request";
-      })
-      .join(". ");
+    return {
+      type: "validation",
+      message: detail.map(formatValidationDetail).join(". ")
+    };
   }
+  if (detail?.code === "stale_version") {
+    return {
+      type: "stale",
+      currentVersion: detail.currentVersion,
+      expectedVersion: detail.expectedVersion,
+      message:
+        "This item was changed by another user or session. We loaded the latest version. Review the current state before trying again."
+    };
+  }
+  if (detail?.code === "invalid_state_transition") {
+    return {
+      type: "invalid-transition",
+      currentState: detail.currentState || detail.currentStatus,
+      message: detail.message || "That workflow action is no longer valid for the latest state."
+    };
+  }
+  if (detail?.code === "idempotency_key_reused") {
+    return {
+      type: "idempotency-reused",
+      message:
+        detail.message || "This action was retried with different details. Start a new action and try again."
+    };
+  }
+  if (detail?.code === "duplicate_application") {
+    return {
+      type: "duplicate",
+      message: detail.message || "You already applied to this job. Open your submissions to review it."
+    };
+  }
+  if (detail?.code === "resource_not_found" || detail?.code === "not_found") {
+    return {
+      type: "not-found",
+      message: detail.message || "Resource not found."
+    };
+  }
+  if (status === 409 && typeof detail === "string" && detail.toLowerCase().includes("already applied")) {
+    return {
+      type: "duplicate",
+      message: "You already applied to this job. Open your submissions to review it."
+    };
+  }
+  if (status === 409) {
+    return {
+      type: "conflict",
+      message: messageFromDetail(detail) || "This action conflicts with the latest server state."
+    };
+  }
+
+  return {
+    type: "unknown",
+    message: messageFromDetail(detail) || data?.message || error?.message || "Something went wrong"
+  };
+}
+
+function formatValidationDetail(item) {
+  if (typeof item === "string") return item;
+  const location = Array.isArray(item?.loc) ? item.loc.at(-1) : null;
+  return location ? `${location}: ${item?.msg || "Invalid value"}` : item?.msg || "Invalid request";
+}
+
+function messageFromDetail(detail) {
   if (typeof detail === "string") {
     return detail;
   }
   if (detail && typeof detail === "object" && typeof detail.message === "string") {
     return detail.message;
   }
-  return error?.message || "Something went wrong";
+  return "";
 }
