@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { getErrorMessage } from "../api/client";
+import { getErrorMessage, normalizeMutationError } from "../api/client";
 import { createHrJob, getHrJob, updateHrJob } from "../api/hr";
 import { Alert } from "../components/Alert";
 import { JobPostingForm } from "../components/JobPostingForm";
@@ -10,6 +10,8 @@ export function HrJobEditor({ mode = "create" }) {
   const { jobId } = useParams();
   const navigate = useNavigate();
   const [job, setJob] = useState(null);
+  const [latestServerJob, setLatestServerJob] = useState(null);
+  const [retryVersion, setRetryVersion] = useState(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(mode === "edit");
   const [isSaving, setIsSaving] = useState(false);
@@ -37,11 +39,24 @@ export function HrJobEditor({ mode = "create" }) {
     setIsSaving(true);
     try {
       const response = mode === "edit"
-        ? await updateHrJob(jobId, payload)
+        ? await updateHrJob(jobId, {
+            ...payload,
+            expectedVersion: retryVersion || job.version
+          })
         : await createHrJob(payload);
       navigate(`/hr/jobs/${response.data.id}`);
     } catch (err) {
-      setError(getErrorMessage(err));
+      const mutationError = normalizeMutationError(err);
+      if (mode === "edit" && ["stale", "invalid-transition"].includes(mutationError.type)) {
+        try {
+          const latestResponse = await getHrJob(jobId);
+          setLatestServerJob(latestResponse.data);
+          setRetryVersion(latestResponse.data.version);
+        } catch {
+          // Keep the original mutation error visible if the refresh also fails.
+        }
+      }
+      setError(mutationError.message || getErrorMessage(err));
     } finally {
       setIsSaving(false);
     }
@@ -61,11 +76,18 @@ export function HrJobEditor({ mode = "create" }) {
       </div>
 
       {error && <Alert>{error}</Alert>}
+      {latestServerJob && (
+        <Alert type="success">
+          Latest server state: {latestServerJob.status}, version {latestServerJob.version}. Your
+          unsaved form values are still here; review them before saving again.
+        </Alert>
+      )}
 
       <JobPostingForm
         initialValues={job}
         onSubmit={handleSubmit}
         isLoading={isSaving}
+        showStatus={mode !== "edit"}
         submitLabel={mode === "edit" ? "Save job" : "Create job"}
       />
     </div>

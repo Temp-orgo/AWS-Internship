@@ -97,7 +97,7 @@ export const markMessagesAsSeen = async (req, res) => {
 
 export const sendMessage = async (req, res) => {
   try {
-    const { text, image } = req.body;
+    const { text, image, clientMessageId } = req.body;
     const receiverId = req.params.id;
     const senderId = req.user._id;
 
@@ -127,27 +127,32 @@ export const sendMessage = async (req, res) => {
       receiver: receiverId,
       text,
       image: imageUrl,
+      clientMessageId,
     });
 
-    const receiver = await usersRepo.getById(receiverId);
-    const receiverAliases = [receiverId, receiver?.appUserId, receiver?.email]
-      .filter(Boolean)
-      .map(String);
-    const receiverSocketId = receiverAliases
-      .map((alias) => userSocketMap[alias])
-      .find(Boolean);
-    if (receiverSocketId) {
-      io.to(receiverSocketId).emit("newMessage", newMessage);
-      console.log(
-        `Direct message ${newMessage._id} emitted to ${receiverAliases.join(", ")}`,
-      );
-    } else {
-      console.log(
-        `Direct message ${newMessage._id} stored; receiver offline aliases=${receiverAliases.join(", ")}`,
-      );
+    if (!newMessage.idempotencyReplay) {
+      const receiver = await usersRepo.getById(receiverId);
+      const receiverAliases = [receiverId, receiver?.appUserId, receiver?.email]
+        .filter(Boolean)
+        .map(String);
+      const receiverSocketId = receiverAliases
+        .map((alias) => userSocketMap[alias])
+        .find(Boolean);
+      if (receiverSocketId) {
+        io.to(receiverSocketId).emit("newMessage", newMessage);
+        console.log(
+          `Direct message ${newMessage._id} emitted to ${receiverAliases.join(", ")}`,
+        );
+      } else {
+        console.log(
+          `Direct message ${newMessage._id} stored; receiver offline aliases=${receiverAliases.join(", ")}`,
+        );
+      }
     }
 
-    res.status(201).json({ success: true, message: newMessage });
+    res
+      .status(newMessage.idempotencyReplay ? 200 : 201)
+      .json({ success: true, message: newMessage });
   } catch (error) {
     console.error("Error sending message:", error);
     res

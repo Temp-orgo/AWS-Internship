@@ -1,13 +1,21 @@
-import pytest
-import asyncio
-from unittest.mock import patch, AsyncMock
-from app.db.database import SessionLocal
+from unittest.mock import AsyncMock, patch
+
 from app.db import models
+from app.db.database import SessionLocal
+from app.workers.processing_worker import run_once
+
+JOB_PROFILE = {"criteria": [{"name": "Python", "importance": "required"}]}
+
 
 def register_and_login(client, *, email, role, full_name):
     client.post(
         "/auth/register",
-        json={"email": email, "full_name": full_name, "password": "Strong!Pass123", "role": role},
+        json={
+            "email": email,
+            "full_name": full_name,
+            "password": "Strong!Pass123",
+            "role": role,
+        },
     )
     login_response = client.post(
         "/auth/login",
@@ -15,163 +23,229 @@ def register_and_login(client, *, email, role, full_name):
     )
     return {"Authorization": f"Bearer {login_response.json()['access_token']}"}
 
+
 def setup_hr_and_company(client):
-    hr_headers = register_and_login(client, email="hr-matching@example.com", role="hr", full_name="Matching HR")
+    hr_headers = register_and_login(
+        client,
+        email="hr-matching@example.com",
+        role="hr",
+        full_name="Matching HR",
+    )
     client.post(
         "/companies",
-        json={"name": "Matching Company", "description": "Company for matching testing.", "industry": "Technology"},
+        json={
+            "name": "Matching Company",
+            "description": "Company for matching testing.",
+            "industry": "Technology",
+        },
         headers=hr_headers,
     )
     return hr_headers
 
-def test_hr_rerank_stores_sorted_candidate_results(client):
-    """Test 1 - Complete HR rerank happy path"""
-    db = SessionLocal()
-    hr_headers = setup_hr_and_company(client)
 
-    with patch("app.routers.hr.background_parse_job"):
-        response = client.post("/hr/jobs", json={"title": "Backend Dev", "description": "Backend", "requirements": "Python"}, headers=hr_headers)
-    job_id = response.json()["id"]
-
-    job = db.query(models.JobPosting).filter_by(id=job_id).first()
-    with patch("app.services.job_parser_task.parse_job_description", new_callable=AsyncMock) as mock_ai:
-        mock_ai.return_value = {"criteria": [{"name": "Python", "importance": "required"}]}
-        from app.services.job_parser_task import background_parse_job
-        asyncio.run(background_parse_job(job_id, job.ai_parse_revision))
-
-    # Add candidate and application via DB directly
-    register_and_login(client, email="cand1@example.com", role="candidate", full_name="Cand 1")
-    cand_user = db.query(models.User).filter_by(email="cand1@example.com").first()
-    app = models.JobApplication(
-        job_posting_id=job_id,
-        candidate_user_id=cand_user.id,
-        status="submitted",
-        ai_cv_parse_status="completed",
-        ai_cv_parse_revision=1,
-        ai_cv_parsed_profile={"evidence_items": [{"name": "Python Exp", "evidence_type": "experience"}]}
+def run_worker_once(*, batch_size: int = 10) -> int:
+    return run_once(
+        worker_id="test-processing-worker",
+        batch_size=batch_size,
+        lease_seconds=60,
+        base_delay_seconds=0,
+        max_delay_seconds=0,
     )
-    db.add(app)
-    db.commit()
-    db.refresh(app)
 
-    # Make sure job is updated in the current session
-    job = db.query(models.JobPosting).filter_by(id=job_id).first()
-    db.refresh(job)
 
-    with patch("app.routers.hr.background_match_applications"):
-        rerank_resp = client.post(f"/hr/jobs/{job_id}/rerank", headers=hr_headers)
-        assert rerank_resp.status_code == 200, rerank_resp.text
-        run_id = rerank_resp.json()["id"]
+def create_parsed_job(client, headers, *, title: str = "Backend Dev") -> dict:
+    response = client.post(
+        "/hr/jobs",
+        json={
+            "title": title,
+            "description": "Backend APIs and services.",
+            "requirements": "Python",
+            "responsibilities": "Build APIs",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    job = response.json()
 
-    # Request rerank background task
-    with patch("httpx.Client.post") as mock_httpx_post:
-        class MockResponse:
-            def raise_for_status(self): pass
-            def json(self): return {
-                "model_name": "qwen",
-                "results": [{
-                    "application_id": app.id,
-                    "criterion_results": [{
-                        "criterion_index": 0, "criterion_name": "Python", "importance": "required",
-                        "status": "matched", "explanation": "Matches.", "evidence_text": "Python Exp", "internal_evidence_score": 0.9
-                    }]
-                }]
+    with patch(
+        "app.services.processing_executors.parse_job_description",
+        new_callable=AsyncMock,
+    ) as mock_ai:
+        mock_ai.return_value = JOB_PROFILE
+        assert run_worker_once() == 1
+
+    with SessionLocal() as db:
+        stored = db.get(models.JobPosting, job["id"])
+        assert stored is not None
+        assert stored.ai_parse_status == "completed"
+        assert stored.ai_parsed_profile == JOB_PROFILE
+        job["ai_parse_revision"] = stored.ai_parse_revision
+        job["version"] = stored.version
+    return job
+
+
+def create_completed_cv_application(job_id: int, candidate_email: str) -> int:
+    with SessionLocal() as db:
+        candidate_user = db.query(models.User).filter_by(email=candidate_email).first()
+        assert candidate_user is not None
+        application = models.JobApplication(
+            job_posting_id=job_id,
+            candidate_user_id=candidate_user.id,
+            status="submitted",
+            ai_cv_parse_status="completed",
+            ai_cv_parse_revision=1,
+            ai_cv_parsed_profile={
+                "evidence_items": [{"name": "Python Exp", "evidence_type": "experience"}]
+            },
+        )
+        db.add(application)
+        db.commit()
+        db.refresh(application)
+        return application.id
+
+
+def test_hr_rerank_stores_sorted_candidate_results(client):
+    hr_headers = setup_hr_and_company(client)
+    job = create_parsed_job(client, hr_headers)
+    register_and_login(
+        client,
+        email="cand1@example.com",
+        role="candidate",
+        full_name="Cand 1",
+    )
+    application_id = create_completed_cv_application(job["id"], "cand1@example.com")
+
+    rerank_resp = client.post(f"/hr/jobs/{job['id']}/rerank", headers=hr_headers)
+    assert rerank_resp.status_code == 202, rerank_resp.text
+    rerank_payload = rerank_resp.json()
+    run_id = rerank_payload["rerank_run"]["id"]
+    processing_job = rerank_payload["processing_job"]
+    assert processing_job["job_type"] == "application_rerank"
+    assert processing_job["status"] == "queued"
+
+    provider_result = {
+        "model_name": "qwen",
+        "results": [
+            {
+                "application_id": application_id,
+                "criterion_results": [
+                    {
+                        "criterion_index": 0,
+                        "criterion_name": "Python",
+                        "importance": "required",
+                        "status": "matched",
+                        "explanation": "Matches.",
+                        "evidence_text": "Python Exp",
+                        "internal_evidence_score": 0.9,
+                    }
+                ],
             }
-        mock_httpx_post.return_value = MockResponse()
+        ],
+    }
+    with patch(
+        "app.services.processing_executors._call_matching_provider",
+        return_value=provider_result,
+    ):
+        assert run_worker_once() == 1
 
-        from app.services.matching_task import background_match_applications
-        background_match_applications(run_id)
+    status_resp = client.get(
+        f"/processing-jobs/{processing_job['id']}",
+        headers=hr_headers,
+    )
+    assert status_resp.status_code == 200
+    assert status_resp.json()["status"] == "succeeded"
 
-    list_resp = client.get(f"/hr/jobs/{job_id}/reranks", headers=hr_headers)
+    list_resp = client.get(f"/hr/jobs/{job['id']}/reranks", headers=hr_headers)
     list_data = list_resp.json()
+    assert list_data[0]["id"] == run_id
     assert list_data[0]["status"] == "completed"
     assert len(list_data[0]["application_results"]) == 1
-    assert list_data[0]["application_results"][0]["job_application_id"] == app.id
-    db.close()
+    assert list_data[0]["application_results"][0]["job_application_id"] == application_id
 
 
-def test_stale_job_or_cv_revision_cannot_publish_rerank_results(client):
-    """Test 2 - Stale revision protection"""
-    db = SessionLocal()
+def test_stale_job_revision_cannot_publish_rerank_results(client):
     hr_headers = setup_hr_and_company(client)
+    job = create_parsed_job(client, hr_headers, title="Test Stale")
 
-    with patch("app.routers.hr.background_parse_job"):
-        response = client.post("/hr/jobs", json={"title": "Test Stale", "description": "Test", "requirements": "Python"}, headers=hr_headers)
-    job_id = response.json()["id"]
+    rerank_resp = client.post(f"/hr/jobs/{job['id']}/rerank", headers=hr_headers)
+    assert rerank_resp.status_code == 202, rerank_resp.text
+    run_id = rerank_resp.json()["rerank_run"]["id"]
+    rerank_processing_job_id = rerank_resp.json()["processing_job"]["id"]
 
-    job = db.query(models.JobPosting).filter_by(id=job_id).first()
-    with patch("app.services.job_parser_task.parse_job_description", new_callable=AsyncMock) as mock_ai:
-        mock_ai.return_value = {"criteria": [{"name": "Python", "importance": "required"}]}
-        from app.services.job_parser_task import background_parse_job
-        asyncio.run(background_parse_job(job_id, job.ai_parse_revision))
+    update_response = client.put(
+        f"/hr/jobs/{job['id']}",
+        json={"expectedVersion": job["version"], "requirements": "Python, Java"},
+        headers=hr_headers,
+    )
+    assert update_response.status_code == 200, update_response.text
+    assert update_response.json()["ai_parse_status"] == "pending"
 
-    with patch("app.routers.hr.background_match_applications"):
-        rerank_resp = client.post(f"/hr/jobs/{job_id}/rerank", headers=hr_headers)
-        run_1_id = rerank_resp.json()["id"]
+    with SessionLocal() as db:
+        db.query(models.AsyncProcessingJob).filter(
+            models.AsyncProcessingJob.id != rerank_processing_job_id,
+            models.AsyncProcessingJob.status == "queued",
+        ).update(
+            {models.AsyncProcessingJob.status: "cancelled"},
+            synchronize_session=False,
+        )
+        db.commit()
 
-    with patch("app.routers.hr.background_parse_job"):
-        client.put(f"/hr/jobs/{job_id}", json={"requirements": "Python, Java"}, headers=hr_headers)
+    assert run_worker_once(batch_size=1) == 1
 
-    from app.services.matching_task import background_match_applications
-    background_match_applications(run_1_id)
+    status_resp = client.get(
+        f"/processing-jobs/{rerank_processing_job_id}",
+        headers=hr_headers,
+    )
+    assert status_resp.status_code == 200
+    assert status_resp.json()["status"] == "failed"
+    assert status_resp.json()["last_error_code"] == "stale_source_data"
 
-    list_resp = client.get(f"/hr/jobs/{job_id}/reranks", headers=hr_headers)
-    run1 = [r for r in list_resp.json() if r["id"] == run_1_id][0]
-
-    # In my logic, matching fails if the job's AI parsing status is not completed.
-    # When I put the job above, its parse status goes back to pending.
-    assert run1["status"] == "failed"
-    db.close()
+    list_resp = client.get(f"/hr/jobs/{job['id']}/reranks", headers=hr_headers)
+    run = [item for item in list_resp.json() if item["id"] == run_id][0]
+    assert run["status"] == "failed"
 
 
 def test_rerank_authorization_visibility_and_unavailable_candidates(client):
-    """Test 3 - Authorization, visibility, and unavailable candidates"""
-    db = SessionLocal()
     hr_headers = setup_hr_and_company(client)
+    job = create_parsed_job(client, hr_headers, title="Auth Job")
 
-    with patch("app.routers.hr.background_parse_job"):
-        response = client.post("/hr/jobs", json={"title": "Auth Job", "description": "Test", "requirements": "Python"}, headers=hr_headers)
-    job_id = response.json()["id"]
-
-    job = db.query(models.JobPosting).filter_by(id=job_id).first()
-    with patch("app.services.job_parser_task.parse_job_description", new_callable=AsyncMock) as mock_ai:
-        mock_ai.return_value = {"criteria": [{"name": "Python", "importance": "required"}]}
-        from app.services.job_parser_task import background_parse_job
-        asyncio.run(background_parse_job(job_id, job.ai_parse_revision))
-
-    candidate_headers = register_and_login(client, email="hack@example.com", role="candidate", full_name="Hacker")
-
-    assert client.post(f"/hr/jobs/{job_id}/rerank", headers=candidate_headers).status_code == 403
-    assert client.get(f"/hr/jobs/{job_id}/reranks", headers=candidate_headers).status_code == 403
-
-    # Create app but leave it pending
-    hack_user = db.query(models.User).filter_by(email="hack@example.com").first()
-    app = models.JobApplication(
-        job_posting_id=job_id,
-        candidate_user_id=hack_user.id,
-        status="submitted",
-        ai_cv_parse_status="pending",
-        ai_cv_parse_revision=1,
+    candidate_headers = register_and_login(
+        client,
+        email="hack@example.com",
+        role="candidate",
+        full_name="Hacker",
     )
-    db.add(app)
-    db.commit()
 
-    with patch("app.routers.hr.background_match_applications"):
-        rerank_resp = client.post(f"/hr/jobs/{job_id}/rerank", headers=hr_headers)
-        assert rerank_resp.status_code == 200, rerank_resp.text
-        run_id = rerank_resp.json()["id"]
+    assert client.post(f"/hr/jobs/{job['id']}/rerank", headers=candidate_headers).status_code == 403
+    assert client.get(f"/hr/jobs/{job['id']}/reranks", headers=candidate_headers).status_code == 403
 
-    with patch("httpx.Client.post") as mock_httpx_post:
-        class MockResponse:
-            def raise_for_status(self): pass
-            def json(self): return {"model_name": "qwen", "results": []}
-        mock_httpx_post.return_value = MockResponse()
+    with SessionLocal() as db:
+        hack_user = db.query(models.User).filter_by(email="hack@example.com").first()
+        assert hack_user is not None
+        application = models.JobApplication(
+            job_posting_id=job["id"],
+            candidate_user_id=hack_user.id,
+            status="submitted",
+            ai_cv_parse_status="pending",
+            ai_cv_parse_revision=1,
+        )
+        db.add(application)
+        db.commit()
 
-        from app.services.matching_task import background_match_applications
-        background_match_applications(run_id)
+    rerank_resp = client.post(f"/hr/jobs/{job['id']}/rerank", headers=hr_headers)
+    assert rerank_resp.status_code == 202, rerank_resp.text
+    run_id = rerank_resp.json()["rerank_run"]["id"]
+    processing_job_id = rerank_resp.json()["processing_job"]["id"]
 
-    list_resp = client.get(f"/hr/jobs/{job_id}/reranks", headers=hr_headers)
-    run = list_resp.json()[0]
+    hidden_response = client.get(
+        f"/processing-jobs/{processing_job_id}",
+        headers=candidate_headers,
+    )
+    assert hidden_response.status_code == 404
+
+    assert run_worker_once() == 1
+
+    list_resp = client.get(f"/hr/jobs/{job['id']}/reranks", headers=hr_headers)
+    run = [item for item in list_resp.json() if item["id"] == run_id][0]
     assert run["status"] == "completed"
-    assert len(run["application_results"]) == 0
-    db.close()
+    assert run["application_results"] == []

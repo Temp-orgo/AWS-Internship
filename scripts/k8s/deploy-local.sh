@@ -199,15 +199,19 @@ kubectl wait --for=condition=complete job/chat-init -n internship --timeout=180s
 
 kubectl apply --validate=false -f k8s/app/backend.yaml
 kubectl apply --validate=false -f k8s/app/chat.yaml
+kubectl apply --validate=false -f k8s/app/backend-outbox-dispatcher.yaml
+kubectl apply --validate=false -f k8s/app/backend-processing-worker.yaml
 kubectl apply --validate=false -f k8s/app/autoscaling.yaml
 kubectl apply --validate=false -f k8s/app/ingress.local.yaml
 
 if [[ "$skip_images" == false ]]; then
-  kubectl rollout restart deployment/backend deployment/chat-service -n internship
+  kubectl rollout restart deployment/backend deployment/chat-service deployment/backend-outbox-dispatcher deployment/backend-processing-worker -n internship
 fi
 
 kubectl rollout status deployment/backend -n internship --timeout=180s
 kubectl rollout status deployment/chat-service -n internship --timeout=180s
+kubectl rollout status deployment/backend-outbox-dispatcher -n internship --timeout=180s
+kubectl rollout status deployment/backend-processing-worker -n internship --timeout=180s
 kubectl get pods,svc,ingress,hpa,pdb -n internship
 
 cat <<'NEXT_STEPS'

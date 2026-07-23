@@ -10,7 +10,18 @@ from app.core.config import get_settings
 from app.core.logging_config import setup_logging
 from app.db.database import Base, engine
 from app.dependencies import get_db
-from app.routers import ai, applications, auth, candidate, companies, dashboard, documents, hr, jobs
+from app.routers import (
+    ai,
+    applications,
+    auth,
+    candidate,
+    companies,
+    dashboard,
+    documents,
+    hr,
+    jobs,
+    processing_jobs,
+)
 
 setup_logging()
 settings = get_settings()
@@ -94,3 +105,4 @@ app.include_router(candidate.router)
 app.include_router(companies.router)
 app.include_router(jobs.router)
 app.include_router(hr.router)
+app.include_router(processing_jobs.router)

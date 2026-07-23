@@ -1243,7 +1243,8 @@
   display: grid;
   grid-template-columns: repeat(5, minmax(8rem, 1fr));
   gap: 0.5rem;
-  overflow-x: auto;
+  overflow-x: none;
+
   padding-bottom: 1rem;
 }
 

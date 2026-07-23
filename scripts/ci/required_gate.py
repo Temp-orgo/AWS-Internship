@@ -1,28 +1,41 @@
 import os
 import sys
 
-def main():
-    print("==> Evaluating required checks...")
-    results = {
-        "backend": os.environ.get("BACKEND_RESULT"),
-        "chat_service": os.environ.get("CHAT_SERVICE_RESULT"),
-        "repository_quality": os.environ.get("REPOSITORY_QUALITY_RESULT"),
-        "infrastructure": os.environ.get("INFRASTRUCTURE_RESULT"),
-        "smoke_test": os.environ.get("SMOKE_TEST_RESULT"),
-        "security": os.environ.get("SECURITY_RESULT"),
-    }
 
-    failed = False
-    for job, result in results.items():
-        if result and result.lower() not in ["success", "skipped"]:
-            print(f"Error: Job '{job}' failed with result '{result}'")
-            failed = True
+REQUIRED_RESULTS = {
+    "backend": "BACKEND_RESULT",
+    "chat-service": "CHAT_SERVICE_RESULT",
+    "frontend": "FRONTEND_RESULT",
+    "repository-quality": "REPOSITORY_QUALITY_RESULT",
+    "infrastructure": "INFRASTRUCTURE_RESULT",
+    "smoke-test": "SMOKE_TEST_RESULT",
+    "security": "SECURITY_RESULT",
+}
+
+
+def main() -> int:
+    failed: list[tuple[str, str]] = []
+    for job_name, env_name in REQUIRED_RESULTS.items():
+        result = os.environ.get(env_name, "")
+        print(f"{job_name}: {result or 'missing'}")
+        if result != "success":
+            failed.append((job_name, result or "missing"))
+
+    optional_postgres = os.environ.get("BACKEND_POSTGRES_RESULT")
+    if optional_postgres:
+        print(f"backend-postgres: {optional_postgres}")
+        if optional_postgres != "success":
+            failed.append(("backend-postgres", optional_postgres))
 
     if failed:
-        print("Required gate failed.")
-        sys.exit(1)
+        print("Required CI checks did not pass:")
+        for job_name, result in failed:
+            print(f"  - {job_name}: {result}")
+        return 1
 
-    print("All required checks passed successfully.")
+    print("All required CI checks passed.")
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

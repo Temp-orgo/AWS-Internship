@@ -16,9 +16,34 @@ class Settings(BaseSettings):
 
     PROJECT_NAME: str = "AI-Powered Internship Application Tracker"
     ENVIRONMENT: str = "development"
+    APP_ENV: str | None = None
     APP_DEBUG: bool = True
 
     DATABASE_URL: str = ""
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 5
+    DB_POOL_TIMEOUT_SECONDS: int = 10
+    OUTBOX_PUBLISHER: str = "logging"
+    OUTBOX_QUEUE_URL: str | None = None
+    OUTBOX_PUBLISH_TIMEOUT_SECONDS: float = 5.0
+    OUTBOX_BATCH_SIZE: int = 25
+    OUTBOX_POLL_INTERVAL_SECONDS: float = 2.0
+    OUTBOX_LEASE_SECONDS: int = 60
+    OUTBOX_MAX_ATTEMPTS: int = 10
+    OUTBOX_RETRY_BASE_DELAY_SECONDS: int = 5
+    OUTBOX_RETRY_MAX_DELAY_SECONDS: int = 900
+    OUTBOX_PUBLISHED_RETENTION_DAYS: int = 30
+    OUTBOX_WORKER_ID: str | None = None
+    OUTBOX_METRICS_PORT: int = 9101
+    PROCESSING_WORKER_BATCH_SIZE: int = 5
+    PROCESSING_WORKER_POLL_INTERVAL_SECONDS: float = 2.0
+    PROCESSING_WORKER_LEASE_SECONDS: int = 900
+    PROCESSING_WORKER_MAX_ATTEMPTS: int = 3
+    PROCESSING_WORKER_RETRY_BASE_DELAY_SECONDS: int = 10
+    PROCESSING_WORKER_RETRY_MAX_DELAY_SECONDS: int = 900
+    PROCESSING_WORKER_ID: str | None = None
+    PROCESSING_WORKER_METRICS_PORT: int = 9102
+    AI_PROVIDER_MAX_CONCURRENCY: int = 1
     SECRET_KEY: str = "change-me-in-production"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
@@ -39,7 +64,9 @@ class Settings(BaseSettings):
     S3_PUBLIC_BASE_URL: str | None = None
 
     AI_SERVICE_BASE_URL: str = "http://127.0.0.1:8010"
+    AI_SERVICE_API_KEY: str | None = None
     AI_SERVICE_PARSE_TIMEOUT_SECONDS: int = 120
+    AI_SERVICE_MATCH_TIMEOUT_SECONDS: int = 600
 
     @staticmethod
     def _parse_list(value: str) -> list[str]:
@@ -56,6 +83,14 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return self._parse_list(self.BACKEND_CORS_ORIGINS)
+
+    @property
+    def runtime_environment(self) -> str:
+        return (self.APP_ENV or self.ENVIRONMENT).strip().lower()
+
+    @property
+    def is_production_runtime(self) -> bool:
+        return self.runtime_environment in {"production", "prod", "eks", "staging"}
 
     @property
     def allowed_upload_extensions(self) -> list[str]:

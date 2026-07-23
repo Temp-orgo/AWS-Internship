@@ -104,7 +104,12 @@ async function getConversationForUser(conversationId, userId) {
   throw new Error("conversation_not_found");
 }
 
-async function sendTextMessage({ conversationId, senderId, content }) {
+async function sendTextMessage({
+  conversationId,
+  senderId,
+  content,
+  clientMessageId,
+}) {
   const text = String(content || "").trim();
   if (!text) {
     throw new Error("message_content_required");
@@ -118,11 +123,14 @@ async function sendTextMessage({ conversationId, senderId, content }) {
       group: conversation.group._id,
       text,
       seenBy: [senderId],
+      clientMessageId,
     });
     const populatedMessage = await populateMessageSender(message);
-    await groupsRepo.update(conversation.group._id, {
-      lastMessage: message._id,
-    });
+    if (!message.idempotencyReplay) {
+      await groupsRepo.update(conversation.group._id, {
+        lastMessage: message._id,
+      });
+    }
     return {
       ...populatedMessage,
       messageId: populatedMessage._id,
@@ -134,6 +142,7 @@ async function sendTextMessage({ conversationId, senderId, content }) {
     sender: senderId,
     receiver: conversation.receiver._id,
     text,
+    clientMessageId,
   });
 
   return {
@@ -212,12 +221,16 @@ io.on("connection", (socket) => {
         senderId: currentUserId,
 
         content: payload.content,
+
+        clientMessageId: payload.clientMessageId,
       });
 
-      io.to(conversationRoom(message.conversationId)).emit(
-        "message:new",
-        message,
-      );
+      if (!message.idempotencyReplay) {
+        io.to(conversationRoom(message.conversationId)).emit(
+          "message:new",
+          message,
+        );
+      }
 
       messagesTotal.labels("success").inc();
 

@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import models, schemas
@@ -11,8 +11,15 @@ from app.routers.platform_helpers import (
     serialize_job_application_detail,
     serialize_job_application_summary,
 )
+from app.services.optimistic_concurrency import (
+    VersionedUpdateOutcome,
+    versioned_update_exception,
+)
+from app.services.workflow_commands import execute_application_withdraw_command
+from app.services.workflow_idempotency import run_workflow_command_with_optional_idempotency
 
 router = APIRouter(prefix="/candidate", tags=["candidate"])
+LEGACY_DEPRECATION_SUNSET = "2026-10-01"
 
 
 def _candidate_document_query(db: Session, user_id: int):
@@ -20,6 +27,68 @@ def _candidate_document_query(db: Session, user_id: int):
         db.query(models.Document)
         .filter(models.Document.user_id == user_id)
         .order_by(models.Document.created_at.desc())
+    )
+
+
+def _mark_deprecated(response: Response, *, replacement: str) -> None:
+    for header, value in _deprecation_headers(replacement=replacement).items():
+        response.headers[header] = value
+
+
+def _deprecation_headers(*, replacement: str) -> dict[str, str]:
+    return {
+        "Deprecation": "true",
+        "Sunset": LEGACY_DEPRECATION_SUNSET,
+        "X-Replaced-By": replacement,
+    }
+
+
+def _with_deprecation_headers(exc: HTTPException, *, replacement: str) -> HTTPException:
+    headers = dict(exc.headers or {})
+    headers.update(_deprecation_headers(replacement=replacement))
+    exc.headers = headers
+    return exc
+
+
+def _run_candidate_withdraw_command(
+    *,
+    db: Session,
+    current_user: models.User,
+    application_id: int,
+    payload: schemas.CandidateWithdrawRequest,
+    idempotency_key: str | None,
+):
+    def execute() -> dict:
+        result = execute_application_withdraw_command(
+            db,
+            application_id=application_id,
+            actor_user_id=current_user.id,
+            expected_version=payload.expectedVersion,
+        )
+        if result.outcome != VersionedUpdateOutcome.SUCCESS:
+            raise versioned_update_exception(
+                result,
+                resource_type="application",
+                resource_id=application_id,
+                expected_version=payload.expectedVersion,
+                not_found_detail="Job application not found",
+                forbidden_detail="You do not have access to this job application",
+                invalid_transition_message="This application can no longer be withdrawn.",
+                requested_command="withdraw",
+            )
+        if not isinstance(result.resource, models.JobApplication):
+            raise HTTPException(status_code=404, detail="Application not found")
+        return serialize_job_application_detail(result.resource)
+
+    return run_workflow_command_with_optional_idempotency(
+        db,
+        idempotency_key=idempotency_key,
+        resource_type="application",
+        resource_id=application_id,
+        command="withdraw",
+        actor=current_user,
+        payload=payload.model_dump(),
+        execute=execute,
     )
 
 
@@ -168,59 +237,45 @@ def get_candidate_job_application(
     return serialize_job_application_detail(application)
 
 
-@router.patch(
-    "/job-applications/{application_id}/withdraw",
-    response_model=schemas.JobApplicationDetailRead,
+@router.post(
+    "/job-applications/{application_id}/withdraw", response_model=schemas.JobApplicationDetailRead
 )
 def withdraw_candidate_job_application(
     application_id: int,
+    payload: schemas.CandidateWithdrawRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "admin")),
 ):
-    application = (
-        db.query(models.JobApplication)
-        .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.attached_documents).joinedload(
-                models.JobApplicationDocument.document
-            ),
-            joinedload(models.JobApplication.status_history),
-        )
-        .filter(models.JobApplication.id == application_id)
-        .first()
+    return _run_candidate_withdraw_command(
+        db=db,
+        current_user=current_user,
+        application_id=application_id,
+        payload=payload,
+        idempotency_key=idempotency_key,
     )
-    if not application:
-        raise HTTPException(status_code=404, detail="Job application not found")
-    if application.candidate_user_id != current_user.id:
-        raise HTTPException(
-            status_code=403, detail="You do not have access to this job application"
-        )
-    if application.status in {"offered", "rejected", "withdrawn"}:
-        raise HTTPException(status_code=400, detail="This application can no longer be withdrawn")
 
-    old_status = application.status
-    application.status = "withdrawn"
-    history = models.ApplicationStatusHistory(
-        job_application_id=application.id,
-        old_status=old_status,
-        new_status="withdrawn",
-        changed_by_user_id=current_user.id,
-        note="Candidate withdrew the application.",
-    )
-    db.add(history)
-    db.commit()
-    db.refresh(application)
-    refreshed = (
-        db.query(models.JobApplication)
-        .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.attached_documents).joinedload(
-                models.JobApplicationDocument.document
-            ),
-            joinedload(models.JobApplication.status_history),
+
+@router.patch(
+    "/job-applications/{application_id}/withdraw", response_model=schemas.JobApplicationDetailRead
+)
+def withdraw_candidate_job_application_legacy(
+    application_id: int,
+    payload: schemas.CandidateWithdrawRequest,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("candidate", "admin")),
+):
+    replacement = f"POST /candidate/job-applications/{application_id}/withdraw"
+    _mark_deprecated(response, replacement=replacement)
+    try:
+        return _run_candidate_withdraw_command(
+            db=db,
+            current_user=current_user,
+            application_id=application_id,
+            payload=payload,
+            idempotency_key=idempotency_key,
         )
-        .filter(models.JobApplication.id == application.id)
-        .first()
-    )
-    assert refreshed is not None
-    return serialize_job_application_detail(refreshed)
+    except HTTPException as exc:
+        raise _with_deprecation_headers(exc, replacement=replacement) from exc

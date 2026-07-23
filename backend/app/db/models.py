@@ -2,10 +2,12 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -224,6 +226,7 @@ class JobPosting(Base):
     salary_max = Column(BigInteger, nullable=True)
     deadline = Column(Date, nullable=True)
     status = Column(String(50), default="draft", nullable=False)
+    version = Column(Integer, default=1, server_default="1", nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(
         DateTime(timezone=True),
@@ -271,6 +274,7 @@ class JobApplication(Base):
     status = Column(String(50), default="submitted", nullable=False)
     cover_letter_text = Column(Text, nullable=True)
     candidate_note = Column(Text, nullable=True)
+    version = Column(Integer, default=1, server_default="1", nullable=False)
     submitted_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(
         DateTime(timezone=True),
@@ -361,7 +365,13 @@ class DocumentText(Base):
     __tablename__ = "document_texts"
 
     id = Column(Integer, primary_key=True, index=True)
-    document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    document_id = Column(
+        Integer,
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
     raw_text = Column(Text, nullable=True)
     blocks_json = Column(JSON, nullable=True)
     semantic_groups_json = Column(JSON, nullable=True)
@@ -379,6 +389,136 @@ class DocumentText(Base):
     )
 
     document = relationship("Document", back_populates="extracted_text")
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_records"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('processing', 'completed', 'failed')",
+            name="ck_idempotency_records_status",
+        ),
+        UniqueConstraint("scope", "idempotency_key", name="uq_idempotency_records_scope_key"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    scope = Column(String(255), nullable=False, index=True)
+    idempotency_key = Column(String(255), nullable=False)
+    request_hash = Column(String(64), nullable=False)
+    status = Column(String(32), nullable=False, default="processing")
+    response_status = Column(Integer, nullable=True)
+    response_body = Column(JSON, nullable=True)
+    resource_type = Column(String(100), nullable=True)
+    resource_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class OutboxEvent(Base):
+    __tablename__ = "outbox_events"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING', 'PROCESSING', 'PUBLISHED', 'DEAD')",
+            name="ck_outbox_events_status",
+        ),
+        UniqueConstraint("deduplication_key", name="uq_outbox_events_deduplication_key"),
+        Index("ix_outbox_events_claimable", "status", "available_at"),
+        Index("ix_outbox_events_processing_lease", "status", "locked_until"),
+        Index(
+            "ix_outbox_events_aggregate",
+            "aggregate_type",
+            "aggregate_id",
+            "aggregate_version",
+        ),
+        Index("ix_outbox_events_published_cleanup", "status", "published_at"),
+        Index("ix_outbox_events_dead", "status", "created_at"),
+    )
+
+    id = Column(String(36), primary_key=True)
+    event_type = Column(String(100), nullable=False)
+    schema_version = Column(Integer, nullable=False)
+    aggregate_type = Column(String(50), nullable=False)
+    aggregate_id = Column(String(100), nullable=False)
+    aggregate_version = Column(Integer, nullable=False)
+    command_name = Column(String(50), nullable=False)
+    causation_id = Column(String(36), nullable=False)
+    correlation_id = Column(String(36), nullable=True)
+    deduplication_key = Column(String(255), nullable=False)
+    payload = Column(JSON, nullable=False)
+    status = Column(String(20), nullable=False, default="PENDING", server_default="PENDING")
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    available_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    occurred_at = Column(DateTime(timezone=True), nullable=False)
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    locked_until = Column(DateTime(timezone=True), nullable=True)
+    locked_by = Column(String(100), nullable=True)
+    published_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class AsyncProcessingJob(Base):
+    __tablename__ = "async_processing_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')",
+            name="ck_async_processing_jobs_status",
+        ),
+        UniqueConstraint(
+            "deduplication_key",
+            name="uq_async_processing_jobs_deduplication_key",
+        ),
+        Index("ix_async_processing_jobs_claimable", "status", "available_at"),
+        Index("ix_async_processing_jobs_running_lease", "status", "locked_until"),
+        Index("ix_async_processing_jobs_owner_status", "owner_user_id", "status"),
+        Index("ix_async_processing_jobs_type_status", "job_type", "status"),
+        Index(
+            "ix_async_processing_jobs_related_entity", "related_entity_type", "related_entity_id"
+        ),
+        Index(
+            "ix_async_processing_jobs_source_entity",
+            "source_entity_type",
+            "source_entity_id",
+            "source_version",
+        ),
+    )
+
+    id = Column(String(36), primary_key=True)
+    job_type = Column(String(80), nullable=False)
+    status = Column(String(32), nullable=False, default="queued", server_default="queued")
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    requester_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    related_entity_type = Column(String(80), nullable=True)
+    related_entity_id = Column(String(80), nullable=True)
+    source_entity_type = Column(String(80), nullable=True)
+    source_entity_id = Column(String(80), nullable=True)
+    source_version = Column(Integer, nullable=True)
+    source_checksum = Column(String(128), nullable=True)
+    deduplication_key = Column(String(255), nullable=False)
+    input_json = Column(JSON, nullable=False)
+    result_json = Column(JSON, nullable=True)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    max_attempts = Column(Integer, nullable=False, default=3, server_default="3")
+    available_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    locked_until = Column(DateTime(timezone=True), nullable=True)
+    locked_by = Column(String(100), nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    last_error_code = Column(String(80), nullable=True)
+    last_error_message = Column(String(512), nullable=True)
+    version = Column(Integer, nullable=False, default=1, server_default="1")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    owner_user = relationship("User", foreign_keys=[owner_user_id])
+    requester_user = relationship("User", foreign_keys=[requester_user_id])
 
 
 class AIAnalysisResult(Base):
@@ -424,9 +564,11 @@ class JobRerankRun(Base):
     __tablename__ = "job_rerank_runs"
 
     id = Column(Integer, primary_key=True, index=True)
-    job_posting_id = Column(Integer, ForeignKey("job_postings.id", ondelete="CASCADE"), nullable=False, index=True)
+    job_posting_id = Column(
+        Integer, ForeignKey("job_postings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    status = Column(String(50), default="pending", nullable=False) # pending, completed, failed
+    status = Column(String(50), default="pending", nullable=False)  # pending, completed, failed
     model_name = Column(String(100), nullable=True)
     error_message = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -434,7 +576,9 @@ class JobRerankRun(Base):
 
     job_posting = relationship("JobPosting", backref="rerank_runs")
     created_by_user = relationship("User", foreign_keys=[created_by_user_id])
-    application_results = relationship("ApplicationRerankResult", back_populates="rerank_run", cascade="all, delete-orphan")
+    application_results = relationship(
+        "ApplicationRerankResult", back_populates="rerank_run", cascade="all, delete-orphan"
+    )
 
 
 class ApplicationRerankResult(Base):
@@ -444,8 +588,12 @@ class ApplicationRerankResult(Base):
     )
 
     id = Column(Integer, primary_key=True, index=True)
-    rerank_run_id = Column(Integer, ForeignKey("job_rerank_runs.id", ondelete="CASCADE"), nullable=False, index=True)
-    job_application_id = Column(Integer, ForeignKey("job_applications.id", ondelete="CASCADE"), nullable=False, index=True)
+    rerank_run_id = Column(
+        Integer, ForeignKey("job_rerank_runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_application_id = Column(
+        Integer, ForeignKey("job_applications.id", ondelete="CASCADE"), nullable=False, index=True
+    )
 
     criterion_results_json = Column(JSON, nullable=False)
     global_relevance_score = Column(Integer, nullable=True)

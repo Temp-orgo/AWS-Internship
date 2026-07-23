@@ -7,12 +7,14 @@ Create Date: 2026-07-22
 """
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "0006_ai_cv_parse_status"
 down_revision = "0005_ai_parse_status"
 branch_labels = None
 depends_on = None
+
 
 def upgrade() -> None:
     with op.batch_alter_table("job_applications", schema=None) as batch_op:
@@ -35,6 +37,7 @@ def upgrade() -> None:
                 nullable=False,
             )
         )
+
 
 def downgrade() -> None:
     with op.batch_alter_table("job_applications", schema=None) as batch_op:

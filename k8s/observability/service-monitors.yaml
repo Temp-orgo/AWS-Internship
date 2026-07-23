@@ -39,3 +39,45 @@ spec:
       path: /metrics
       interval: 15s
       scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: backend-outbox-dispatcher
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: internship-platform
+spec:
+  namespaceSelector:
+    matchNames:
+      - internship
+  selector:
+    matchLabels:
+      app: backend-outbox-dispatcher
+  jobLabel: app.kubernetes.io/name
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: backend-processing-worker
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: internship-platform
+spec:
+  namespaceSelector:
+    matchNames:
+      - internship
+  selector:
+    matchLabels:
+      app: backend-processing-worker
+  jobLabel: app.kubernetes.io/name
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

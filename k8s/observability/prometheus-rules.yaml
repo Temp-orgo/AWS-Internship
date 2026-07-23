@@ -39,6 +39,26 @@ spec:
             summary: Chat dependency is down
             description: The chat-service reports dependency {{ $labels.dependency }} as unavailable.
 
+        - alert: InternshipOutboxDispatcherDown
+          expr: up{namespace="internship", job="backend-outbox-dispatcher"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: backend-outbox-dispatcher
+          annotations:
+            summary: Outbox dispatcher metrics target is down
+            description: Prometheus cannot scrape the backend-outbox-dispatcher service.
+
+        - alert: InternshipProcessingWorkerDown
+          expr: up{namespace="internship", job="backend-processing-worker"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: backend-processing-worker
+          annotations:
+            summary: Processing worker metrics target is down
+            description: Prometheus cannot scrape the backend-processing-worker service.
+
     - name: internship-platform.slo
       rules:
         - alert: InternshipBackend5xxHigh
@@ -79,3 +99,87 @@ spec:
           annotations:
             summary: Internship pod is crash looping
             description: Pod {{ $labels.pod }} container {{ $labels.container }} is in CrashLoopBackOff.
+
+    - name: internship-platform.outbox
+      rules:
+        - alert: InternshipOutboxDeadEventsPresent
+          expr: sum(outbox_dead_events) > 0
+          for: 5m
+          labels:
+            severity: critical
+            service: backend-outbox-dispatcher
+          annotations:
+            summary: Outbox dead events require operator action
+            description: At least one transactional outbox event is in DEAD state.
+
+        - alert: InternshipOutboxPendingTooOld
+          expr: max(outbox_oldest_pending_age_seconds) > 300
+          for: 5m
+          labels:
+            severity: warning
+            service: backend-outbox-dispatcher
+          annotations:
+            summary: Outbox pending age is above threshold
+            description: The oldest pending outbox event has been pending for more than 5 minutes.
+
+        - alert: InternshipOutboxTransportErrors
+          expr: sum(rate(outbox_transport_error_total[5m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            service: backend-outbox-dispatcher
+          annotations:
+            summary: Outbox transport errors are occurring
+            description: The outbox dispatcher is recording SQS transport failures.
+
+        - alert: InternshipOutboxDispatcherHeartbeatStale
+          expr: time() - max(outbox_dispatcher_heartbeat_timestamp) > 120
+          for: 2m
+          labels:
+            severity: warning
+            service: backend-outbox-dispatcher
+          annotations:
+            summary: Outbox dispatcher heartbeat is stale
+            description: No dispatcher heartbeat has been recorded for more than 2 minutes.
+
+    - name: internship-platform.processing
+      rules:
+        - alert: InternshipProcessingQueueOld
+          expr: max(processing_oldest_queued_age_seconds) > 300
+          for: 5m
+          labels:
+            severity: warning
+            service: backend-processing-worker
+          annotations:
+            summary: Async processing queue age is above threshold
+            description: The oldest queued AI/document processing job has been waiting for more than 5 minutes.
+
+        - alert: InternshipProcessingJobsFailing
+          expr: sum(rate(processing_jobs_failed_total[5m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            service: backend-processing-worker
+          annotations:
+            summary: Async processing jobs are failing
+            description: Processing jobs are reaching terminal failure state.
+
+        - alert: InternshipAIProviderFailures
+          expr: sum(rate(ai_provider_failures_total[5m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            service: backend-processing-worker
+          annotations:
+            summary: AI provider failures are occurring
+            description: The async processing worker is recording AI provider errors.
+
+        - alert: InternshipProcessingWorkerHeartbeatStale
+          expr: time() - max(processing_worker_heartbeat_timestamp) > 180
+          for: 2m
+          labels:
+            severity: warning
+            service: backend-processing-worker
+          annotations:
+            summary: Processing worker heartbeat is stale
+            description: No processing worker heartbeat has been recorded for more than 3 minutes.

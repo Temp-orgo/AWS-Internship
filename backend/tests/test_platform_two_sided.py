@@ -137,13 +137,14 @@ def test_two_sided_job_application_flow(client):
     assert create_job_response.status_code == 201
     job = create_job_response.json()
 
-    publish_response = client.patch(
-        f"/hr/jobs/{job['id']}/status",
-        json={"status": "published"},
+    publish_response = client.post(
+        f"/hr/jobs/{job['id']}/publish",
+        json={"expectedVersion": job["version"]},
         headers=hr_headers,
     )
     assert publish_response.status_code == 200
     assert publish_response.json()["status"] == "published"
+    published_job = publish_response.json()
 
     candidate_headers = register_and_login(
         client,
@@ -198,13 +199,30 @@ def test_two_sided_job_application_flow(client):
     assert hr_download_response.status_code == 200
     assert hr_download_response.json()["document_id"] == document["id"]
 
-    status_response = client.patch(
-        f"/hr/applications/{job_application['id']}/status",
-        json={"status": "shortlisted", "note": "Strong backend profile."},
+    review_response = client.post(
+        f"/hr/applications/{job_application['id']}/advance",
+        json={
+            "targetStage": "under_review",
+            "note": "Strong backend profile.",
+            "expectedVersion": job_application["version"],
+        },
+        headers=hr_headers,
+    )
+    assert review_response.status_code == 200
+    assert review_response.json()["status"] == "under_review"
+
+    status_response = client.post(
+        f"/hr/applications/{job_application['id']}/advance",
+        json={
+            "targetStage": "shortlisted",
+            "note": "Strong backend profile.",
+            "expectedVersion": review_response.json()["version"],
+        },
         headers=hr_headers,
     )
     assert status_response.status_code == 200
     assert status_response.json()["status"] == "shortlisted"
+    reviewed_application = status_response.json()
 
     candidate_applications_response = client.get(
         "/candidate/job-applications",
@@ -220,12 +238,14 @@ def test_two_sided_job_application_flow(client):
     assert candidate_detail_response.status_code == 200
     assert candidate_detail_response.json()["status_history"][-1]["new_status"] == "shortlisted"
 
-    withdraw_response = client.patch(
+    withdraw_response = client.post(
         f"/candidate/job-applications/{job_application['id']}/withdraw",
+        json={"expectedVersion": reviewed_application["version"]},
         headers=candidate_headers,
     )
     assert withdraw_response.status_code == 200
     assert withdraw_response.json()["status"] == "withdrawn"
+    assert published_job["version"] == job["version"] + 1
 
 
 def test_role_guards_for_candidate_and_hr_endpoints(client):

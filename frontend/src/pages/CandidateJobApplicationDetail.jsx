@@ -1,13 +1,14 @@
 import { ArrowLeft, Download, FileText, ShieldAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import {
   getCandidateJobApplication,
-  withdrawCandidateJobApplication
+  withdrawApplication
 } from "../api/candidate";
-import { getErrorMessage, resolveApiUrl } from "../api/client";
+import { normalizeMutationError, resolveApiUrl } from "../api/client";
 import { getDocumentDownloadUrl } from "../api/documents";
+import { isIdempotencyReplay } from "../api/idempotency";
 import { Alert } from "../components/Alert";
 import {
   CandidateButton,
@@ -19,6 +20,9 @@ import {
   formatDateTime
 } from "../components/candidate/CandidateUI";
 import { StatusBadge } from "../components/StatusBadge";
+import { useIdempotencyKeys } from "../hooks/useIdempotencyKeys";
+
+const withdrawableStatuses = new Set(["submitted", "under_review", "shortlisted", "interview"]);
 
 export function CandidateJobApplicationDetail() {
   const { applicationId } = useParams();
@@ -28,20 +32,27 @@ export function CandidateJobApplicationDetail() {
   const [isLoading, setIsLoading] = useState(true);
   const [activeDocumentId, setActiveDocumentId] = useState(null);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
+  const withdrawInFlightRef = useRef(false);
+  const { getKey, clearKey } = useIdempotencyKeys();
+
+  async function loadApplication({ clearMessage = true } = {}) {
+    if (clearMessage) {
+      setError("");
+      setSuccess("");
+    }
+    try {
+      const response = await getCandidateJobApplication(applicationId);
+      setApplication(response.data);
+      return response.data;
+    } catch (err) {
+      setError(normalizeMutationError(err).message);
+      return null;
+    } finally {
+      setIsLoading(false);
+    }
+  }
 
   useEffect(() => {
-    async function loadApplication() {
-      setError("");
-      try {
-        const response = await getCandidateJobApplication(applicationId);
-        setApplication(response.data);
-      } catch (err) {
-        setError(getErrorMessage(err));
-      } finally {
-        setIsLoading(false);
-      }
-    }
-
     loadApplication();
   }, [applicationId]);
 
@@ -52,29 +63,48 @@ export function CandidateJobApplicationDetail() {
       const response = await getDocumentDownloadUrl(documentId);
       window.open(resolveApiUrl(response.data.download_url), "_blank", "noopener,noreferrer");
     } catch (err) {
-      setError(getErrorMessage(err));
+      setError(normalizeMutationError(err).message);
     } finally {
       setActiveDocumentId(null);
     }
   }
 
   async function handleWithdraw() {
+    if (withdrawInFlightRef.current) return;
+    if (!application?.version) {
+      setError("Refresh this application before withdrawing.");
+      return;
+    }
     if (!window.confirm("Withdraw this job application?")) return;
+    const actionId = `application:${application.id}:withdraw`;
+    const idempotencyKey = getKey(actionId);
     setError("");
     setSuccess("");
+    withdrawInFlightRef.current = true;
     setIsWithdrawing(true);
     try {
-      const response = await withdrawCandidateJobApplication(applicationId);
+      const response = await withdrawApplication(applicationId, application.version, idempotencyKey);
+      clearKey(actionId);
       setApplication(response.data);
-      setSuccess("Application withdrawn.");
+      setSuccess(
+        isIdempotencyReplay(response)
+          ? "Application withdrawal retry completed."
+          : "Application withdrawn."
+      );
     } catch (err) {
-      setError(getErrorMessage(err));
+      const mutationError = normalizeMutationError(err);
+      if (mutationError.type !== "network") clearKey(actionId);
+      if (["stale", "invalid-transition"].includes(mutationError.type)) {
+        await loadApplication({ clearMessage: false });
+      }
+      setError(mutationError.message);
     } finally {
+      withdrawInFlightRef.current = false;
       setIsWithdrawing(false);
     }
   }
 
-  const canWithdraw = application && !["offered", "rejected", "withdrawn"].includes(application.status);
+  const canWithdraw = application && withdrawableStatuses.has(application.status);
 
   if (isLoading) return <CandidateLoading label="Loading submitted application" />;
 

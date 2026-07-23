@@ -379,6 +379,7 @@ Use this section when you need to answer three practical questions quickly: what
 | --- | --- | --- |
 | Frontend | React + Vite | Candidate/HR UI for login, dashboards, job board, applications, profile, documents, and chat. |
 | Backend API | FastAPI + SQLAlchemy + Alembic | REST API for auth, users, companies, jobs, applications, documents, dashboards, and AI matching. |
+| Processing worker | FastAPI backend image + SQLAlchemy | Separate runtime for queued PDF text extraction, AI job parsing, AI CV parsing, and application reranking. |
 | SQL database | PostgreSQL | Main business data: `users`, `companies`, `job_postings`, `job_applications`, `documents`, `candidate_profiles`, and related history/AI tables. |
 | Chat service | Node.js + Express + Socket.IO | Chat REST endpoints plus realtime events such as `conversation:join`, `message:send`, and `message:new`. |
 | Chat database | DynamoDB Local | Local chat tables: `ChatUsers`, `ChatGroups`, and `ChatMessages`. |
@@ -401,6 +402,7 @@ After the local `kind` stack is running:
 | Backend API | `http://api.internship.localhost:8080` |
 | Backend health | `http://api.internship.localhost:8080/health/ready` |
 | Backend OpenAPI docs | `http://api.internship.localhost:8080/docs` |
+| Processing worker metrics | Service `backend-processing-worker` port `9102` in the `internship` namespace |
 | Chat API | `http://chat.internship.localhost:8080` |
 | Chat health | `http://chat.internship.localhost:8080/health/ready` |
 | Grafana | Port-forward, then open `http://127.0.0.1:3001` with `admin / admin123` |
@@ -430,6 +432,7 @@ Common logs:
 
 ```powershell
 kubectl logs deployment/backend -n internship -f --tail=100
+kubectl logs deployment/backend-processing-worker -n internship -f --tail=100
 kubectl logs deployment/chat-service -n internship -f --tail=100
 kubectl logs deployment/postgres -n internship --tail=100
 kubectl logs deployment/redis -n internship --tail=100

@@ -194,15 +194,19 @@ Invoke-Checked "wait for chat init job" { kubectl wait --for=condition=complete 
 
 Invoke-Checked "apply backend deployment" { kubectl apply --validate=false -f k8s\app\backend.yaml }
 Invoke-Checked "apply chat deployment" { kubectl apply --validate=false -f k8s\app\chat.yaml }
+Invoke-Checked "apply outbox dispatcher deployment" { kubectl apply --validate=false -f k8s\app\backend-outbox-dispatcher.yaml }
+Invoke-Checked "apply processing worker deployment" { kubectl apply --validate=false -f k8s\app\backend-processing-worker.yaml }
 Invoke-Checked "apply autoscaling" { kubectl apply --validate=false -f k8s\app\autoscaling.yaml }
 Invoke-Checked "apply local ingress" { kubectl apply --validate=false -f k8s\app\ingress.local.yaml }
 
 if (-not $SkipImages) {
-  Invoke-Checked "restart app deployments for freshly loaded local images" { kubectl rollout restart deployment/backend deployment/chat-service -n internship }
+  Invoke-Checked "restart app deployments for freshly loaded local images" { kubectl rollout restart deployment/backend deployment/chat-service deployment/backend-outbox-dispatcher deployment/backend-processing-worker -n internship }
 }
 
 Invoke-Checked "rollout backend" { kubectl rollout status deployment/backend -n internship --timeout=180s }
 Invoke-Checked "rollout chat-service" { kubectl rollout status deployment/chat-service -n internship --timeout=180s }
+Invoke-Checked "rollout backend-outbox-dispatcher" { kubectl rollout status deployment/backend-outbox-dispatcher -n internship --timeout=180s }
+Invoke-Checked "rollout backend-processing-worker" { kubectl rollout status deployment/backend-processing-worker -n internship --timeout=180s }
 Invoke-Checked "show internship resources" { kubectl get pods,svc,ingress,hpa,pdb -n internship }
 
 Write-Host ""
