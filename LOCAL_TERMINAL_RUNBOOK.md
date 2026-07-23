@@ -5,6 +5,7 @@ This guide shows how to run the project directly from terminals on Windows, macO
 Use this path when you want:
 
 - backend running in one terminal
+- async AI/document processing worker running in one terminal
 - chat-service running in one terminal
 - frontend running in one terminal
 - local dependencies running through Docker Compose or an existing kind cluster
@@ -20,6 +21,7 @@ Browser
     -> Node Socket.IO chat-service on 127.0.0.1:3000
 
 Backend uses PostgreSQL on 127.0.0.1:5432.
+Processing worker uses PostgreSQL on 127.0.0.1:5432 and exposes metrics on 127.0.0.1:9102.
 Chat-service uses Redis on 127.0.0.1:6379 and DynamoDB Local on 127.0.0.1:8000.
 ```
 
@@ -212,7 +214,53 @@ macOS/Linux:
 curl http://127.0.0.1:8001/health/ready
 ```
 
-## 4. Run Chat Service
+## 4. Run Processing Worker
+
+Open a new terminal after migrations have been applied by the backend setup.
+
+The worker handles queued PDF text extraction, AI job parsing, AI CV parsing, and application reranking. It uses the same `backend/.env` as the API, including `DATABASE_URL`, `STORAGE_BACKEND`, `LOCAL_UPLOAD_DIR`, `AI_SERVICE_BASE_URL`, and any optional `AI_SERVICE_API_KEY`.
+
+Windows PowerShell:
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\Activate.ps1
+python -m app.workers.processing_worker
+```
+
+macOS/Linux:
+
+```bash
+cd backend
+source .venv/bin/activate
+python -m app.workers.processing_worker
+```
+
+Run one batch and exit:
+
+Windows PowerShell:
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\Activate.ps1
+python -m app.workers.processing_worker --once
+```
+
+macOS/Linux:
+
+```bash
+cd backend
+source .venv/bin/activate
+python -m app.workers.processing_worker --once
+```
+
+Worker metrics:
+
+```text
+Metrics: http://127.0.0.1:9102/metrics
+```
+
+## 5. Run Chat Service
 
 Open a new terminal.
 
@@ -256,7 +304,7 @@ macOS/Linux:
 curl http://127.0.0.1:3000/health/ready
 ```
 
-## 5. Run Frontend
+## 6. Run Frontend
 
 Open a new terminal.
 
@@ -289,7 +337,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8001
 VITE_CHAT_API_BASE_URL=http://127.0.0.1:3000
 ```
 
-## 6. Inspect Databases
+## 7. Inspect Databases
 
 ### PostgreSQL With DBeaver
 
@@ -377,7 +425,7 @@ Open:
 http://127.0.0.1:8002
 ```
 
-## 7. Common Problems
+## 8. Common Problems
 
 ### Port Already In Use
 
@@ -421,6 +469,26 @@ Then check:
 docker compose ps db
 ```
 
+### Processing Jobs Stay Queued
+
+Start the processing worker and confirm it uses the same database as the backend:
+
+```bash
+cd backend
+python -m app.workers.processing_worker --once
+```
+
+Check queued jobs in PostgreSQL:
+
+```sql
+select job_type, status, count(*)
+from public.async_processing_jobs
+group by job_type, status
+order by job_type, status;
+```
+
+If AI jobs fail, confirm `AI_SERVICE_BASE_URL` is reachable from the worker terminal. If document extraction fails locally, confirm `backend/uploads` still contains the uploaded file.
+
 ### Chat Service Is `not_ready`
 
 `/health/ready` requires Redis and DynamoDB Local.
@@ -461,9 +529,9 @@ http://127.0.0.1:8001
 http://127.0.0.1:3000
 ```
 
-## 8. Stop Local Services
+## 9. Stop Local Services
 
-Stop frontend/backend/chat-service with `Ctrl+C` in their terminals.
+Stop frontend/backend/processing-worker/chat-service with `Ctrl+C` in their terminals.
 
 Stop Docker Compose dependencies:
 

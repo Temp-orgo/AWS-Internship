@@ -208,6 +208,7 @@ kubectl wait --for=condition=complete job/backend-migrate job/chat-init -n inter
 Expected:
 
 - `backend` pods are `Running`
+- `backend-processing-worker` pods are `Running`
 - `chat-service` pods are `Running`
 - `backend-migrate` is `Completed`
 - `chat-init` is `Completed`
@@ -343,6 +344,7 @@ curl --noproxy '*' "http://127.0.0.1:9092/api/v1/targets?state=active"
 Expected internship targets:
 
 - `backend` is `up`
+- `backend-processing-worker` is `up`
 - `chat-service` is `up`
 
 Tempo trace smoke test:
@@ -363,7 +365,7 @@ curl --noproxy '*' -G "http://127.0.0.1:3101/loki/api/v1/query_range" --data-url
 
 ## 8. Daily Development Loop
 
-After code changes in backend or chat:
+After code changes in backend, processing worker, or chat:
 
 Windows:
 
@@ -382,7 +384,7 @@ If behavior does not change after a rebuild, make sure the image was loaded into
 ```bash
 kind load docker-image internship-api:local --name internship-local
 kind load docker-image internship-chat:local --name internship-local
-kubectl rollout restart deployment/backend deployment/chat-service -n internship
+kubectl rollout restart deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
 ```
 
 ## 9. Reset Or Clean Up
@@ -463,7 +465,7 @@ Metrics-server may need one or two scrape cycles.
 ```bash
 kubectl get apiservice v1beta1.metrics.k8s.io
 kubectl top pods -n internship
-kubectl describe hpa backend chat-service -n internship
+kubectl describe hpa backend backend-processing-worker chat-service -n internship
 ```
 
 If metrics-server is not available, inspect:
@@ -500,7 +502,7 @@ docker build -t internship-api:local ./backend
 docker build -t internship-chat:local ./chat-service
 kind load docker-image internship-api:local --name internship-local
 kind load docker-image internship-chat:local --name internship-local
-kubectl rollout restart deployment/backend deployment/chat-service -n internship
+kubectl rollout restart deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
 ```
 
 ### Laptop is slow or pods restart
@@ -555,6 +557,7 @@ GitHub Environment secrets:
 - `DATABASE_URL`
 - `REDIS_URL`
 - `S3_BUCKET` when uploads use S3
+- `AI_SERVICE_API_KEY` when the AI provider requires a shared secret
 
 GitHub Environment variables:
 
@@ -565,13 +568,14 @@ GitHub Environment variables:
 - `FRONTEND_ORIGIN`
 - `API_HOST`
 - `CHAT_HOST`
+- `AI_SERVICE_BASE_URL`
 - `IRSA_ROLE_ARN`
 - `VITE_API_BASE_URL`
 - `VITE_CHAT_API_BASE_URL`
 - `FRONTEND_BUCKET`
 - `CLOUDFRONT_DISTRIBUTION_ID`
 
-Deploy backend/chat manually from GitHub Actions:
+Deploy backend/chat/processing worker manually from GitHub Actions:
 
 ```text
 Actions -> Deploy EKS -> Run workflow
@@ -583,7 +587,7 @@ Deploy frontend:
 Actions -> Deploy Frontend -> Run workflow
 ```
 
-The backend/chat workflow builds and pushes SHA-tagged images to ECR, updates kubeconfig, applies manifests, runs migration/init jobs, rolls out deployments, and optionally smoke-tests public health URLs.
+The backend/chat workflow builds and pushes SHA-tagged images to ECR, updates kubeconfig, applies manifests, runs migration/init jobs, rolls out API, processing-worker, outbox-dispatcher, and chat deployments, and optionally smoke-tests public health URLs.
 
 The frontend workflow builds Vite with production API/chat URLs, uploads `frontend/dist` to S3, and invalidates CloudFront.
 
