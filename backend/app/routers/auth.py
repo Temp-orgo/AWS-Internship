@@ -2,10 +2,12 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token, get_password_hash, verify_password
 from app.db import models, schemas
+from app.db.conflicts import raise_integrity_conflict
 from app.db.database import get_db
 from app.dependencies import get_current_user
 
@@ -17,7 +19,10 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
     existing_user = db.query(models.User).filter(models.User.email == payload.email).first()
     if existing_user:
-        raise HTTPException(status_code=400, detail="Email is already registered")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email is already registered",
+        )
 
     user = models.User(
         email=payload.email,
@@ -26,7 +31,16 @@ def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
         role=payload.role,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        raise_integrity_conflict(
+            db,
+            exc,
+            detail="Email is already registered",
+            entity_type="user",
+            operation="register",
+        )
     db.refresh(user)
     logger.info("user_registered user_id=%s email=%s", user.id, user.email)
     return user

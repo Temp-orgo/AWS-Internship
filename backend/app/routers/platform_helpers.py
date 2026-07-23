@@ -1,3 +1,4 @@
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import models
@@ -15,7 +16,18 @@ def get_or_create_candidate_profile(db: Session, user: models.User) -> models.Ca
         full_name=user.full_name,
     )
     db.add(profile)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        profile = (
+            db.query(models.CandidateProfile)
+            .filter(models.CandidateProfile.user_id == user.id)
+            .first()
+        )
+        if profile:
+            return profile
+        raise
     db.refresh(profile)
     return profile
 
@@ -62,6 +74,7 @@ def serialize_job_posting(job: models.JobPosting) -> dict:
         "salary_max": job.salary_max,
         "deadline": job.deadline,
         "status": job.status,
+        "version": job.version,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
         "company": serialize_company_summary(job.company),
@@ -127,6 +140,7 @@ def serialize_job_application_summary(job_application: models.JobApplication) ->
         "id": job_application.id,
         "job_posting_id": job_application.job_posting_id,
         "status": job_application.status,
+        "version": job_application.version,
         "submitted_at": job_application.submitted_at,
         "updated_at": job_application.updated_at,
         "job_posting": serialize_job_posting(job_application.job_posting),
@@ -144,6 +158,7 @@ def serialize_job_application_detail(
         "job_posting_id": job_application.job_posting_id,
         "candidate_user_id": job_application.candidate_user_id,
         "status": job_application.status,
+        "version": job_application.version,
         "cover_letter_text": job_application.cover_letter_text,
         "candidate_note": job_application.candidate_note,
         "submitted_at": job_application.submitted_at,

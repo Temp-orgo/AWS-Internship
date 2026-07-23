@@ -51,6 +51,7 @@ JobApplicationStatus = Literal[
     "rejected",
     "withdrawn",
 ]
+ApplicationAdvanceTarget = Literal["under_review", "shortlisted", "interview", "offered"]
 
 
 class UserCreate(BaseModel):
@@ -168,6 +169,36 @@ class BulkApplicantTextExtractionResponse(BaseModel):
     results: list[DocumentTextExtractResponse]
 
 
+class ProcessingJobRead(BaseModel):
+    id: str
+    job_type: str
+    status: str
+    related_entity_type: str | None = None
+    related_entity_id: str | None = None
+    source_entity_type: str | None = None
+    source_entity_id: str | None = None
+    source_version: int | None = None
+    attempts: int
+    max_attempts: int
+    available_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    last_error_code: str | None = None
+    last_error_message: str | None = None
+    result: dict | None = None
+    created_at: datetime
+    updated_at: datetime
+    version: int
+
+
+class BulkApplicantTextExtractionEnqueueResponse(BaseModel):
+    job_id: int
+    total_documents: int
+    queued: int
+    skipped_cached: int
+    results: list[ProcessingJobRead | DocumentTextExtractResponse]
+
+
 class CandidateProfileBase(BaseModel):
     full_name: str | None = Field(default=None, max_length=255)
     university: str | None = Field(default=None, max_length=255)
@@ -262,6 +293,7 @@ class JobPostingCreate(JobPostingBase):
 
 
 class JobPostingUpdate(BaseModel):
+    expectedVersion: int = Field(ge=1)
     title: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, min_length=1)
     requirements: str | None = None
@@ -286,7 +318,23 @@ class JobPostingUpdate(BaseModel):
 
 
 class JobPostingStatusUpdate(BaseModel):
+    expectedVersion: int = Field(ge=1)
     status: JobPostingStatus
+
+
+class WorkflowCommandRequest(BaseModel):
+    expectedVersion: int = Field(ge=1)
+
+
+class JobCommandRequest(WorkflowCommandRequest):
+    pass
+
+
+class JobDeleteResult(BaseModel):
+    id: int
+    status: Literal["deleted"]
+    version: int
+    message: str
 
 
 class JobPostingRead(JobPostingBase):
@@ -296,6 +344,7 @@ class JobPostingRead(JobPostingBase):
     company_id: int
     created_by_user_id: int
     status: JobPostingStatus
+    version: int
     created_at: datetime
     updated_at: datetime
     company: CompanySummaryRead
@@ -305,6 +354,11 @@ class JobPostingRead(JobPostingBase):
     ai_parse_error: str | None = None
     ai_parsed_at: datetime | None = None
     ai_parse_revision: int
+
+
+class JobPostingProcessingResponse(BaseModel):
+    job: JobPostingRead
+    processing_job: ProcessingJobRead
 
 
 class AttachedDocumentRead(BaseModel):
@@ -334,6 +388,7 @@ class JobPostingSummaryRead(BaseModel):
     employment_type: JobEmploymentType
     deadline: date | None
     status: JobPostingStatus
+    version: int
     company: CompanySummaryRead
 
 
@@ -347,6 +402,7 @@ class JobApplicationSummaryRead(BaseModel):
     id: int
     job_posting_id: int
     status: JobApplicationStatus
+    version: int
     submitted_at: datetime
     updated_at: datetime
     job_posting: JobPostingSummaryRead
@@ -365,6 +421,7 @@ class JobApplicationDetailRead(BaseModel):
     job_posting_id: int
     candidate_user_id: int
     status: JobApplicationStatus
+    version: int
     cover_letter_text: str | None
     candidate_note: str | None
     submitted_at: datetime
@@ -383,19 +440,40 @@ class HRJobApplicationDetailRead(JobApplicationDetailRead):
     ai_cv_parsed_at: datetime | None = None
     ai_cv_parse_revision: int
 
+
+class HRJobApplicationProcessingResponse(BaseModel):
+    application: HRJobApplicationDetailRead
+    processing_job: ProcessingJobRead
+
+
 class HRApplicantSummaryRead(BaseModel):
     id: int
     candidate_user_id: int
     candidate_name: str
     candidate_email: EmailStr
     status: JobApplicationStatus
+    version: int
     submitted_at: datetime
     attached_documents_count: int
 
 
 class StatusUpdateRequest(BaseModel):
+    expectedVersion: int = Field(ge=1)
     status: JobApplicationStatus
     note: str | None = None
+
+
+class CandidateWithdrawRequest(BaseModel):
+    expectedVersion: int = Field(ge=1)
+
+
+class ApplicationAdvanceRequest(WorkflowCommandRequest):
+    targetStage: ApplicationAdvanceTarget
+    note: str | None = None
+
+
+class ApplicationRejectRequest(WorkflowCommandRequest):
+    reason: str | None = Field(default=None, max_length=2000)
 
 
 class CandidateDeadlineRead(BaseModel):
@@ -499,3 +577,8 @@ class JobRerankRunRead(BaseModel):
     created_at: datetime
     completed_at: datetime | None
     application_results: list[ApplicationRerankResultRead] = Field(default_factory=list)
+
+
+class JobRerankRunProcessingResponse(BaseModel):
+    rerank_run: JobRerankRunRead
+    processing_job: ProcessingJobRead

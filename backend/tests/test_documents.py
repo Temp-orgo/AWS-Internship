@@ -2,6 +2,29 @@ from pathlib import Path
 
 from app.db import models
 from app.db.database import SessionLocal
+from app.workers.processing_worker import run_once
+
+
+def run_worker_once(*, batch_size: int = 10) -> int:
+    return run_once(
+        worker_id="test-document-worker",
+        batch_size=batch_size,
+        lease_seconds=60,
+        base_delay_seconds=0,
+        max_delay_seconds=0,
+    )
+
+
+def cancel_processing_jobs_except(job_id: str) -> None:
+    with SessionLocal() as db:
+        db.query(models.AsyncProcessingJob).filter(
+            models.AsyncProcessingJob.id != job_id,
+            models.AsyncProcessingJob.status.in_(("queued", "running")),
+        ).update(
+            {models.AsyncProcessingJob.status: "cancelled"},
+            synchronize_session=False,
+        )
+        db.commit()
 
 
 def auth_headers(client, email="docs@example.edu", role="candidate"):
@@ -218,20 +241,31 @@ def test_candidate_can_extract_pdf_text_and_read_cached_result(client, monkeypat
         f"/documents/{document['id']}/extract-text",
         headers=headers,
     )
-    assert extract_response.status_code == 200
+    assert extract_response.status_code == 202
     payload = extract_response.json()
-    assert payload["extraction_status"] == "succeeded"
-    assert payload["skipped_cached"] is False
-    assert "FastAPI" in payload["raw_text"]
-    assert payload["blocks_json"]
-    assert {group["group_name"] for group in payload["semantic_groups_json"]}
+    assert payload["job_type"] == "document_text_extraction"
+    assert payload["status"] == "queued"
+
+    assert run_worker_once() == 1
+
+    processing_response = client.get(
+        f"/processing-jobs/{payload['id']}",
+        headers=headers,
+    )
+    assert processing_response.status_code == 200
+    assert processing_response.json()["status"] == "succeeded"
 
     cached_response = client.post(
         f"/documents/{document['id']}/extract-text",
         headers=headers,
     )
     assert cached_response.status_code == 200
-    assert cached_response.json()["skipped_cached"] is True
+    payload = cached_response.json()
+    assert payload["extraction_status"] == "succeeded"
+    assert payload["skipped_cached"] is True
+    assert "FastAPI" in payload["raw_text"]
+    assert payload["blocks_json"]
+    assert {group["group_name"] for group in payload["semantic_groups_json"]}
 
     status_response = client.get(
         f"/documents/{document['id']}/extracted-text-status",
@@ -256,8 +290,26 @@ def test_non_pdf_document_extraction_is_unsupported(client):
         f"/documents/{document['id']}/extract-text",
         headers=headers,
     )
-    assert extract_response.status_code == 200
-    assert extract_response.json()["extraction_status"] == "unsupported"
+    assert extract_response.status_code == 202
+    processing_job = extract_response.json()
+    assert processing_job["job_type"] == "document_text_extraction"
+
+    assert run_worker_once() == 1
+
+    processing_response = client.get(
+        f"/processing-jobs/{processing_job['id']}",
+        headers=headers,
+    )
+    assert processing_response.status_code == 200
+    assert processing_response.json()["status"] == "failed"
+    assert processing_response.json()["last_error_code"] == "unsupported_document_type"
+
+    status_response = client.get(
+        f"/documents/{document['id']}/extracted-text-status",
+        headers=headers,
+    )
+    assert status_response.status_code == 200
+    assert status_response.json()["extraction_status"] == "unsupported"
 
 
 def test_hr_can_extract_attached_cv_text_and_bulk_extract_applicants(client, monkeypatch):
@@ -281,8 +333,8 @@ def test_hr_can_extract_attached_cv_text_and_bulk_extract_applicants(client, mon
         json={
             "title": "Backend Intern",
             "description": "Build backend APIs.",
-            "requirements": "FastAPI and SQL",
-            "responsibilities": "Ship API features",
+            "requirements": None,
+            "responsibilities": None,
             "location": "Singapore",
             "employment_type": "internship",
             "work_mode": "hybrid",
@@ -340,8 +392,18 @@ def test_hr_can_extract_attached_cv_text_and_bulk_extract_applicants(client, mon
         f"/documents/{document['id']}/extract-text",
         headers=hr_headers,
     )
-    assert extract_response.status_code == 200
-    assert extract_response.json()["extraction_status"] == "succeeded"
+    assert extract_response.status_code == 202
+    extract_job = extract_response.json()
+    cancel_processing_jobs_except(extract_job["id"])
+
+    assert run_worker_once() == 1
+
+    status_response = client.get(
+        f"/documents/{document['id']}/extracted-text-status",
+        headers=hr_headers,
+    )
+    assert status_response.status_code == 200
+    assert status_response.json()["extraction_status"] == "succeeded"
 
     bulk_response = client.post(
         f"/hr/jobs/{job['id']}/applicants/extract-text",
