@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,7 +10,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def run(command: list[str], *, input_text: str | None = None) -> None:
+def run(
+    command: list[str], *, input_text: str | None = None, timeout: int | None = None
+) -> None:
     print(f"$ {' '.join(command)}")
     subprocess.run(
         command,
@@ -17,6 +20,7 @@ def run(command: list[str], *, input_text: str | None = None) -> None:
         input=input_text,
         text=True,
         check=True,
+        timeout=timeout,
     )
 
 
@@ -35,6 +39,13 @@ def docker_image(name: str, default: str) -> str:
     return os.environ.get(name, default)
 
 
+def executable(env_name: str, command_name: str) -> str | None:
+    configured = os.environ.get(env_name)
+    if configured:
+        return configured
+    return shutil.which(command_name)
+
+
 def docker_run(image: str, args: list[str], *, input_text: str | None = None) -> None:
     run(
         [
@@ -50,6 +61,7 @@ def docker_run(image: str, args: list[str], *, input_text: str | None = None) ->
             *args,
         ],
         input_text=input_text,
+        timeout=int(os.environ.get("DOCKER_RUN_TIMEOUT_SECONDS", "300")),
     )
 
 
@@ -78,6 +90,11 @@ def lint_dockerfiles() -> None:
         print("No Dockerfiles found.")
         return
 
+    hadolint = executable("HADOLINT_BIN", "hadolint")
+    if hadolint:
+        run([hadolint, *dockerfiles])
+        return
+
     image = docker_image("HADOLINT_IMAGE", "hadolint/hadolint:v2.14.0")
     for dockerfile in dockerfiles:
         print(f"Linting Dockerfile: {dockerfile}")
@@ -96,10 +113,15 @@ def validate_kubernetes() -> None:
     ]
 
     if manifests:
-        docker_run(
-            docker_image("KUBECONFORM_IMAGE", "ghcr.io/yannh/kubeconform:v0.8.0"),
-            ["-strict", "-summary", "-ignore-missing-schemas", *manifests],
-        )
+        kubeconform = executable("KUBECONFORM_BIN", "kubeconform")
+        args = ["-strict", "-summary", "-ignore-missing-schemas", *manifests]
+        if kubeconform:
+            run([kubeconform, *args])
+        else:
+            docker_run(
+                docker_image("KUBECONFORM_IMAGE", "ghcr.io/yannh/kubeconform:v0.8.0"),
+                args,
+            )
     else:
         print("No Kubernetes manifests found.")
 
@@ -129,10 +151,15 @@ def lint_workflows() -> None:
     if not workflows:
         print("No GitHub Actions workflows found.")
         return
-    docker_run(
-        docker_image("ACTIONLINT_IMAGE", "rhysd/actionlint:1.7.12"),
-        ["-color=false", *workflows],
-    )
+    actionlint = executable("ACTIONLINT_BIN", "actionlint")
+    args = ["-color=false", *workflows]
+    if actionlint:
+        run([actionlint, *args])
+    else:
+        docker_run(
+            docker_image("ACTIONLINT_IMAGE", "rhysd/actionlint:1.7.12"),
+            args,
+        )
 
 
 def main() -> int:
