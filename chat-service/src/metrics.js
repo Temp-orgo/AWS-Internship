@@ -56,6 +56,26 @@ export const messagesTotal = new client.Counter({
   registers: [metricsRegistry],
 });
 
+export const idempotencyReplayTotal = new client.Counter({
+  name: "idempotency_replay_total",
+
+  help: "Total number of idempotent chat requests replayed from persisted state.",
+
+  labelNames: ["operation"],
+
+  registers: [metricsRegistry],
+});
+
+export const dynamodbConditionalFailureTotal = new client.Counter({
+  name: "dynamodb_conditional_failure_total",
+
+  help: "Total number of expected DynamoDB conditional write failures.",
+
+  labelNames: ["operation"],
+
+  registers: [metricsRegistry],
+});
+
 export const messageProcessingSeconds = new client.Histogram({
   name: "chat_message_processing_seconds",
 

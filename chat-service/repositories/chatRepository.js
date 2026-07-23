@@ -3,9 +3,15 @@ import {
   CHAT_TABLES,
   deleteItem,
   getItem,
+  isConditionalCheckFailed,
   putItem,
   scanAll,
+  updateItem,
 } from "../lib/dynamo.js";
+import {
+  dynamodbConditionalFailureTotal,
+  idempotencyReplayTotal,
+} from "../src/metrics.js";
 
 function now() {
   return new Date().toISOString();
@@ -13,6 +19,27 @@ function now() {
 
 function id() {
   return crypto.randomUUID();
+}
+
+function cleanOptionalString(value) {
+  if (value === undefined || value === null) return undefined;
+  const cleaned = String(value).trim();
+  return cleaned || undefined;
+}
+
+function messageId(data) {
+  const clientMessageId = cleanOptionalString(data.clientMessageId);
+  if (!clientMessageId) return data._id || id();
+
+  const scope = data.group
+    ? `group:${String(data.group)}`
+    : `direct:${String(data.sender)}:${String(data.receiver)}`;
+  const digest = crypto
+    .createHash("sha256")
+    .update(`${String(data.sender)}|${scope}|${clientMessageId}`)
+    .digest("hex")
+    .slice(0, 32);
+  return `client-message-${digest}`;
 }
 
 function cloneWithoutPassword(user) {
@@ -39,6 +66,92 @@ function byUpdatedAtDesc(a, b) {
   );
 }
 
+function createOnlyOptions() {
+  return {
+    ConditionExpression: "attribute_not_exists(#id)",
+    ExpressionAttributeNames: {
+      "#id": "_id",
+    },
+  };
+}
+
+function buildPatchExpression(patch) {
+  const entries = Object.entries(patch).filter(
+    ([, value]) => value !== undefined,
+  );
+  if (entries.length === 0) return null;
+
+  const ExpressionAttributeNames = {
+    "#id": "_id",
+  };
+  const ExpressionAttributeValues = {};
+  const setters = entries.map(([field, value], index) => {
+    const nameKey = `#field${index}`;
+    const valueKey = `:value${index}`;
+    ExpressionAttributeNames[nameKey] = field;
+    ExpressionAttributeValues[valueKey] = value;
+    return `${nameKey} = ${valueKey}`;
+  });
+
+  return {
+    UpdateExpression: `SET ${setters.join(", ")}`,
+    ConditionExpression: "attribute_exists(#id)",
+    ExpressionAttributeNames,
+    ExpressionAttributeValues,
+  };
+}
+
+async function patchItem(TableName, itemId, patch, operation) {
+  const expression = buildPatchExpression(patch);
+  if (!expression) return getItem(TableName, String(itemId));
+
+  try {
+    return await updateItem(TableName, String(itemId), expression);
+  } catch (error) {
+    if (isConditionalCheckFailed(error)) {
+      dynamodbConditionalFailureTotal.labels(operation).inc();
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function appendUniqueListValue(
+  TableName,
+  itemId,
+  attribute,
+  value,
+  operation,
+) {
+  try {
+    return await updateItem(TableName, String(itemId), {
+      UpdateExpression:
+        "SET #attribute = list_append(if_not_exists(#attribute, :emptyList), :values), " +
+        "#updatedAt = :updatedAt",
+      ConditionExpression:
+        "attribute_exists(#id) AND (attribute_not_exists(#attribute) OR " +
+        "NOT contains(#attribute, :value))",
+      ExpressionAttributeNames: {
+        "#id": "_id",
+        "#attribute": attribute,
+        "#updatedAt": "updatedAt",
+      },
+      ExpressionAttributeValues: {
+        ":emptyList": [],
+        ":values": [String(value)],
+        ":value": String(value),
+        ":updatedAt": now(),
+      },
+    });
+  } catch (error) {
+    if (isConditionalCheckFailed(error)) {
+      dynamodbConditionalFailureTotal.labels(operation).inc();
+      return null;
+    }
+    throw error;
+  }
+}
+
 export const usersRepo = {
   async create(data) {
     const timestamp = now();
@@ -54,7 +167,7 @@ export const usersRepo = {
       createdAt: data.createdAt || timestamp,
       updatedAt: timestamp,
     };
-    return putItem(CHAT_TABLES.users, user);
+    return putItem(CHAT_TABLES.users, user, createOnlyOptions());
   },
 
   async getById(userId) {
@@ -114,15 +227,15 @@ export const usersRepo = {
   },
 
   async update(userId, patch) {
-    const current = await this.getById(userId);
-    if (!current) return null;
-    const updated = {
-      ...current,
-      ...patch,
-      _id: current._id,
-      updatedAt: now(),
-    };
-    return putItem(CHAT_TABLES.users, updated);
+    return patchItem(
+      CHAT_TABLES.users,
+      userId,
+      {
+        ...patch,
+        updatedAt: now(),
+      },
+      "user_update",
+    );
   },
 
   async delete(userId) {
@@ -139,10 +252,11 @@ export const messagesRepo = {
     }
     const timestamp = now();
     const message = {
-      _id: data._id || id(),
+      _id: messageId(data),
       sender: String(data.sender),
       receiver: data.receiver ? String(data.receiver) : undefined,
       group: data.group ? String(data.group) : undefined,
+      clientMessageId: cleanOptionalString(data.clientMessageId),
       text: data.text || "",
       image: data.image,
       seen: data.seen ?? false,
@@ -153,7 +267,19 @@ export const messagesRepo = {
       createdAt: data.createdAt || timestamp,
       updatedAt: timestamp,
     };
-    return putItem(CHAT_TABLES.messages, message);
+    try {
+      return await putItem(CHAT_TABLES.messages, message, createOnlyOptions());
+    } catch (error) {
+      if (isConditionalCheckFailed(error)) {
+        dynamodbConditionalFailureTotal.labels("message_create").inc();
+        const existing = await this.getById(message._id);
+        if (message.clientMessageId && existing) {
+          idempotencyReplayTotal.labels("message_create").inc();
+          return { ...existing, idempotencyReplay: true };
+        }
+      }
+      throw error;
+    }
   },
 
   async getById(messageId) {
@@ -204,11 +330,15 @@ export const messagesRepo = {
     );
     await Promise.all(
       targets.map((message) =>
-        putItem(CHAT_TABLES.messages, {
-          ...message,
-          seen: true,
-          updatedAt: now(),
-        }),
+        patchItem(
+          CHAT_TABLES.messages,
+          message._id,
+          {
+            seen: true,
+            updatedAt: now(),
+          },
+          "direct_seen",
+        ),
       ),
     );
   },
@@ -222,25 +352,27 @@ export const messagesRepo = {
     );
     await Promise.all(
       targets.map((message) =>
-        putItem(CHAT_TABLES.messages, {
-          ...message,
-          seenBy: [...normalizeList(message.seenBy), String(userId)],
-          updatedAt: now(),
-        }),
+        appendUniqueListValue(
+          CHAT_TABLES.messages,
+          message._id,
+          "seenBy",
+          userId,
+          "group_seen",
+        ),
       ),
     );
   },
 
   async update(messageId, patch) {
-    const current = await this.getById(messageId);
-    if (!current) return null;
-    const updated = {
-      ...current,
-      ...patch,
-      _id: current._id,
-      updatedAt: now(),
-    };
-    return putItem(CHAT_TABLES.messages, updated);
+    return patchItem(
+      CHAT_TABLES.messages,
+      messageId,
+      {
+        ...patch,
+        updatedAt: now(),
+      },
+      "message_update",
+    );
   },
 
   async delete(messageId) {
@@ -268,7 +400,7 @@ export const groupsRepo = {
       createdAt: data.createdAt || timestamp,
       updatedAt: timestamp,
     };
-    return putItem(CHAT_TABLES.groups, group);
+    return putItem(CHAT_TABLES.groups, group, createOnlyOptions());
   },
 
   async getById(groupId) {
@@ -287,15 +419,25 @@ export const groupsRepo = {
   },
 
   async update(groupId, patch) {
-    const current = await this.getById(groupId);
-    if (!current) return null;
-    const updated = {
-      ...current,
-      ...patch,
-      _id: current._id,
-      updatedAt: now(),
-    };
-    return putItem(CHAT_TABLES.groups, updated);
+    return patchItem(
+      CHAT_TABLES.groups,
+      groupId,
+      {
+        ...patch,
+        updatedAt: now(),
+      },
+      "group_update",
+    );
+  },
+
+  async addMember(groupId, userId) {
+    return appendUniqueListValue(
+      CHAT_TABLES.groups,
+      groupId,
+      "members",
+      userId,
+      "group_add_member",
+    );
   },
 
   async delete(groupId) {

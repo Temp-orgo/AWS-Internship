@@ -192,7 +192,7 @@ export const getGroupMessages = async (req, res) => {
 export const sendGroupMessage = async (req, res) => {
   try {
     const { groupId } = req.params;
-    const { text, image } = req.body;
+    const { text, image, clientMessageId } = req.body;
     const senderId = req.user._id;
 
     if (!text && !image) {
@@ -223,22 +223,25 @@ export const sendGroupMessage = async (req, res) => {
       text,
       image,
       seenBy: [senderId],
+      clientMessageId,
     });
     const populatedMessage = await populateMessageSender(newMessage);
 
-    await groupsRepo.update(groupId, { lastMessage: newMessage._id });
+    if (!newMessage.idempotencyReplay) {
+      await groupsRepo.update(groupId, { lastMessage: newMessage._id });
 
-    group.members.forEach((memberId) => {
-      const socketId = userSocketMap[String(memberId)];
-      if (socketId) {
-        io.to(socketId).emit("newGroupMessage", {
-          groupId,
-          message: populatedMessage,
-        });
-      }
-    });
+      group.members.forEach((memberId) => {
+        const socketId = userSocketMap[String(memberId)];
+        if (socketId) {
+          io.to(socketId).emit("newGroupMessage", {
+            groupId,
+            message: populatedMessage,
+          });
+        }
+      });
+    }
 
-    res.status(201).json({
+    res.status(newMessage.idempotencyReplay ? 200 : 201).json({
       success: true,
       message: populatedMessage,
     });
@@ -273,15 +276,19 @@ export const addMember = async (req, res) => {
     }
 
     if (includesId(group.members, newMemberId)) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
         message: "User is already a member",
       });
     }
 
-    const updatedGroup = await groupsRepo.update(groupId, {
-      members: [...group.members, String(newMemberId)],
-    });
+    const updatedGroup = await groupsRepo.addMember(groupId, newMemberId);
+    if (!updatedGroup) {
+      return res.status(409).json({
+        success: false,
+        message: "User is already a member",
+      });
+    }
     const populatedGroup = await populateGroup(updatedGroup);
     const newMember = await populateUser(newMemberId);
 
