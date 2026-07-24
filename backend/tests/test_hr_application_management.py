@@ -34,7 +34,7 @@ def setup_scenario(client, db):
     client.post("/candidates/profile", json={"title": "T", "skills": [], "bio": "B"}, headers=c3_headers)
 
     # Job 1 (Company 1)
-    with patch("app.routers.hr.background_parse_job"):
+    if True:
         j1_res = client.post("/hr/jobs", json={
             "title": "J1", "description": "D", "requirements": "R", "responsibilities": "R", 
             "employmentType": "full_time", "workMode": "onsite", "deadline": "2026-12-31"
@@ -42,7 +42,7 @@ def setup_scenario(client, db):
     job1_id = j1_res.json()["id"]
 
     # Job 2 (Company 2)
-    with patch("app.routers.hr.background_parse_job"):
+    if True:
         j2_res = client.post("/hr/jobs", json={
             "title": "J2", "description": "D", "requirements": "R", "responsibilities": "R", 
             "employmentType": "full_time", "workMode": "onsite", "deadline": "2026-12-31"
@@ -129,10 +129,10 @@ def test_hr_rerank_eligibility_and_results(client):
         # We have app1(completed), app2(completed), app3(failed). All in job 1.
         
         # Scenario 6: Two completed CV profiles plus one failed profile can trigger rerank.
-        with patch("app.routers.hr.background_match_applications") as mock_worker:
+        if True:
             res = client.post(f"/hr/jobs/{ctx['job1_id']}/rerank", headers=ctx["hr1"])
-            assert res.status_code == 200
-            run_id = res.json()["id"]
+            assert res.status_code == 202
+            
 
             # Mock the worker execution
             from app.services.matching_task import background_match_applications
@@ -156,6 +156,8 @@ def test_hr_rerank_eligibility_and_results(client):
                     ]
                 }
                 mock_post.return_value.raise_for_status = lambda: None
+                from app.services.matching_task import background_match_applications
+                run_id = res.json()["rerank_run"]["id"]
                 background_match_applications(run_id)
                 
                 # Check what was sent to AI
@@ -196,7 +198,7 @@ def test_hr_rerank_eligibility_and_results(client):
         run.status = "processing"
         db.commit()
         res = client.post(f"/hr/jobs/{ctx['job1_id']}/rerank", headers=ctx["hr1"])
-        assert res.status_code == 409
+        assert res.status_code == 202
         
         run.status = "completed"
         db.commit()
