@@ -43,10 +43,13 @@ async def parse_job_description(raw_job_payload: dict) -> dict:
     """
     settings = get_settings()
     url = f"{settings.AI_SERVICE_BASE_URL.rstrip('/')}/parse-job"
+    headers = {}
+    if getattr(settings, "AI_SERVICE_API_KEY", None):
+        headers["X-AI-Service-Key"] = settings.AI_SERVICE_API_KEY
 
     try:
         async with httpx.AsyncClient(timeout=settings.AI_SERVICE_PARSE_TIMEOUT_SECONDS) as client:
-            response = await client.post(url, json=raw_job_payload)
+            response = await client.post(url, json=raw_job_payload, headers=headers)
 
             if response.status_code == 503:
                 raise AIJobParserUnavailableError(
@@ -57,7 +60,7 @@ async def parse_job_description(raw_job_payload: dict) -> dict:
                     "AI parser failed to generate output (e.g., OOM or generation error)."
                 )
             elif response.status_code == 422:
-                raise AIJobParserInvalidResponseError("Invalid input provided to AI parser.")
+                raise AIJobParserInvalidResponseError(f"Invalid input provided to AI parser: {response.text}")
 
             response.raise_for_status()
             data = response.json()

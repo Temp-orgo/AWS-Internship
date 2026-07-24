@@ -125,7 +125,9 @@ class CriterionMatchResult(BaseModel):
     criterion_name: str
     criterion_source_text: str | None = None
     importance: Literal["required", "preferred"]
-    status: Literal["matched", "not_matched"]
+    status: Literal["matched", "partial", "insufficient_evidence", "not_matched"]
+    match_status: Literal["matched", "partially_matched", "not_matched"] | None = None
+    matched: bool | None = None
     explanation: str
     evidence_text: str | None = None
     evidence_name: str | None = None
@@ -134,6 +136,8 @@ class CriterionMatchResult(BaseModel):
 class CandidateMatchResult(BaseModel):
     application_id: int
     criterion_results: List[CriterionMatchResult]
+    internal_candidate_score: float | None = None
+    error: str | None = None
 
 class MatchApplicationRequest(BaseModel):
     application_id: int

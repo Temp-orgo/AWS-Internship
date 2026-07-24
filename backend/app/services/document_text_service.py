@@ -212,9 +212,15 @@ def build_blocks_from_pages(pages: list[dict]) -> list[dict]:
             current_source_page,
             current_method: str,
         ) -> None:
-            nonlocal block_index, pending, pending_method
-            text = normalize_raw_text(" ".join(pending))
+            nonlocal block_index, pending, heading
+            if current_method == "bullet_group":
+                text = normalize_raw_text(", ".join(pending))
+            else:
+                text = normalize_raw_text(" ".join(pending))
             pending = []
+            if not text and heading:
+                text = normalize_raw_text(heading)
+                heading = None
             if not text:
                 return
             for chunk in _split_long_text(text):
@@ -374,22 +380,43 @@ def _set_result(
 
 def _normalize_lines(text: str) -> list[str]:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("\t", " ")
+
+    # Inject newline before bullet characters
+    text = re.sub(r'([^\n])(\s*[•●▪◦\u2022\u25E6\u2023\u2043])', r'\1\n\2', text)
+    # Inject newline before ' - ' if it seems like a bullet
+    text = re.sub(r'([^\n])(\s+-\s+)', r'\1\n\2', text)
+
+    # Inject newline before and after ALL CAPS headings
+    text = re.sub(r'([a-z.0-9])\s*\b([A-Z][A-Z\s&/]{4,40})\b\s+([A-Z][a-z0-9]|\d|I\b|•|-)', r'\1\n\2\n\3', text)
+
     return [re.sub(r"\s+", " ", line).strip() for line in text.split("\n")]
 
 
 def _looks_like_heading(line: str) -> bool:
-    if _looks_like_bullet(line):
-        return False
-    clean = line.strip(" :-")
+    clean = line.strip(" :-•●▪◦\u2022\u25E6\u2023\u2043")
     if not clean or len(clean) > 80 or clean.endswith("."):
         return False
     words = clean.split()
     if len(words) > 8:
         return False
+        
+    # Also treat things like "Programming Languages:" or "• Programming Languages:" as headings
+    if line.strip().endswith(":") and len(words) <= 5:
+        return True
+        
+    # Standard uppercase heading
     letters = [char for char in clean if char.isalpha()]
     if letters and sum(1 for char in letters if char.isupper()) / len(letters) > 0.65:
+        if _looks_like_bullet(line) and not line.strip().endswith(":"):
+            return False
         return True
-    return clean.istitle()
+        
+    if clean.istitle():
+        if _looks_like_bullet(line) and not line.strip().endswith(":"):
+            return False
+        return True
+    return False
 
 
 def _looks_like_bullet(line: str) -> bool:

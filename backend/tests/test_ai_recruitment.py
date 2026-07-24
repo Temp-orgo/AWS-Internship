@@ -104,16 +104,19 @@ def create_completed_cv_application(job_id: int, candidate_email: str) -> int:
         return application.id
 
 
+
+def add_two_ready_apps(client, job_id):
+    register_and_login(client, email="cand1@example.com", role="candidate", full_name="Cand 1")
+    app1 = create_completed_cv_application(job_id, "cand1@example.com")
+    register_and_login(client, email="cand2@example.com", role="candidate", full_name="Cand 2")
+    app2 = create_completed_cv_application(job_id, "cand2@example.com")
+    return app1, app2
+
 def test_hr_rerank_stores_sorted_candidate_results(client):
     hr_headers = setup_hr_and_company(client)
     job = create_parsed_job(client, hr_headers)
-    register_and_login(
-        client,
-        email="cand1@example.com",
-        role="candidate",
-        full_name="Cand 1",
-    )
-    application_id = create_completed_cv_application(job["id"], "cand1@example.com")
+    app1_id, app2_id = add_two_ready_apps(client, job["id"])
+    application_id = app1_id
 
     rerank_resp = client.post(f"/hr/jobs/{job['id']}/rerank", headers=hr_headers)
     assert rerank_resp.status_code == 202, rerank_resp.text
@@ -166,6 +169,7 @@ def test_hr_rerank_stores_sorted_candidate_results(client):
 def test_stale_job_revision_cannot_publish_rerank_results(client):
     hr_headers = setup_hr_and_company(client)
     job = create_parsed_job(client, hr_headers, title="Test Stale")
+    add_two_ready_apps(client, job["id"])
 
     rerank_resp = client.post(f"/hr/jobs/{job['id']}/rerank", headers=hr_headers)
     assert rerank_resp.status_code == 202, rerank_resp.text
@@ -231,6 +235,8 @@ def test_rerank_authorization_visibility_and_unavailable_candidates(client):
         )
         db.add(application)
         db.commit()
+
+    add_two_ready_apps(client, job["id"])
 
     rerank_resp = client.post(f"/hr/jobs/{job['id']}/rerank", headers=hr_headers)
     assert rerank_resp.status_code == 202, rerank_resp.text

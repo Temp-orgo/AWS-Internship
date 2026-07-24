@@ -65,7 +65,7 @@ class Settings(BaseSettings):
 
     AI_SERVICE_BASE_URL: str = "http://127.0.0.1:8010"
     AI_SERVICE_API_KEY: str | None = None
-    AI_SERVICE_PARSE_TIMEOUT_SECONDS: int = 120
+    AI_SERVICE_PARSE_TIMEOUT_SECONDS: int = 600
     AI_SERVICE_MATCH_TIMEOUT_SECONDS: int = 600
 
     @staticmethod

@@ -455,6 +455,7 @@ class HRApplicantSummaryRead(BaseModel):
     version: int
     submitted_at: datetime
     attached_documents_count: int
+    ai_cv_parse_status: str
 
 
 class StatusUpdateRequest(BaseModel):
@@ -549,10 +550,12 @@ class CriterionResultRead(BaseModel):
     criterion_source_text: str | None = None
     importance: str
     status: str
+    match_status: str | None = None
+    matched: bool | None = None
     explanation: str
     evidence_text: str | None = None
     evidence_name: str | None = None
-    internal_evidence_score: float | None = None
+    # Removed internal_evidence_score to prevent numeric score exposure
 
 
 class ApplicationRerankResultRead(BaseModel):
@@ -561,7 +564,8 @@ class ApplicationRerankResultRead(BaseModel):
     id: int
     job_application_id: int
     criterion_results_json: list[CriterionResultRead] | dict | list[dict]
-    global_relevance_score: int | None
+    rank_position: int | None = None
+    availability_reason: str | None = None
     created_at: datetime
 
 

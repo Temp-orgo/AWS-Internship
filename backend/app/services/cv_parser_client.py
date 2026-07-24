@@ -31,22 +31,31 @@ class AICVParserInvalidResponseError(AICVParserError):
     pass
 
 
-async def parse_cv_document(document_text: str) -> dict:
+async def parse_cv_document(document_text: str | None, blocks: list[dict] | None = None) -> dict:
     """
     Calls the AI service POST /parse-cv to extract a structured CandidateProfile.
 
     Args:
         document_text: The extracted CV text.
+        blocks: The extracted text blocks.
 
     Returns:
         A dictionary representing the CandidateProfile.
     """
     settings = get_settings()
     url = f"{settings.AI_SERVICE_BASE_URL.rstrip('/')}/parse-cv"
+    headers = {}
+    if getattr(settings, "AI_SERVICE_API_KEY", None):
+        headers["X-AI-Service-Key"] = settings.AI_SERVICE_API_KEY
 
     try:
         async with httpx.AsyncClient(timeout=settings.AI_SERVICE_PARSE_TIMEOUT_SECONDS) as client:
-            response = await client.post(url, json={"document_text": document_text})
+            payload = {}
+            if document_text is not None:
+                payload["document_text"] = document_text
+            if blocks is not None:
+                payload["blocks"] = blocks
+            response = await client.post(url, json=payload, headers=headers)
 
             if response.status_code == 503:
                 raise AICVParserUnavailableError(

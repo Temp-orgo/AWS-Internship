@@ -305,6 +305,11 @@ class JobApplication(Base):
         cascade="all, delete-orphan",
         order_by="ApplicationStatusHistory.created_at.asc()",
     )
+    rerank_results = relationship(
+        "ApplicationRerankResult",
+        back_populates="job_application",
+        cascade="all, delete-orphan",
+    )
 
 
 class JobApplicationDocument(Base):
@@ -597,8 +602,9 @@ class ApplicationRerankResult(Base):
 
     criterion_results_json = Column(JSON, nullable=False)
     global_relevance_score = Column(Integer, nullable=True)
-
+    rank_position = Column(Integer, nullable=True)
+    availability_reason = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     rerank_run = relationship("JobRerankRun", back_populates="application_results")
-    job_application = relationship("JobApplication", backref="rerank_results")
+    job_application = relationship("JobApplication", back_populates="rerank_results")

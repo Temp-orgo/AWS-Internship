@@ -1,5 +1,8 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session, joinedload
+import logging
+
+logger = logging.getLogger(__name__)
 
 from app.db import models, schemas
 from app.db.database import get_db
@@ -673,6 +676,7 @@ def list_hr_job_applications(
             "version": application.version,
             "submitted_at": application.submitted_at,
             "attached_documents_count": len(application.attached_documents),
+            "ai_cv_parse_status": application.ai_cv_parse_status,
         }
         for application in applications
     ]
@@ -812,6 +816,23 @@ def update_hr_application_status(
         ),
         replacement=replacement,
     )
+
+
+@router.delete(
+    "/applications/{application_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_hr_application(
+    application_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    application = require_hr_job_application(application_id, db, current_user)
+    # The application delete cascades to ApplicationRerankResult, JobApplicationDocument, ApplicationStatusHistory, etc.
+    # It does not delete the User or the global Document row, only the application context.
+    db.delete(application)
+    db.commit()
+    return None
 
 
 @router.get(
@@ -1077,6 +1098,14 @@ def request_job_rerank(
     if job.ai_parse_status != "completed" or not job.ai_parsed_profile:
         raise HTTPException(status_code=400, detail="Job must be parsed by AI before reranking.")
 
+    ready_count = db.query(models.JobApplication).filter(
+        models.JobApplication.job_posting_id == job.id,
+        models.JobApplication.ai_cv_parse_status == "completed"
+    ).count()
+
+    if ready_count < 2:
+        raise HTTPException(status_code=400, detail="At least two AI-ready CVs are required.")
+
     rerank_run = (
         db.query(models.JobRerankRun)
         .filter(
@@ -1137,4 +1166,5 @@ def list_job_reranks(
         .order_by(models.JobRerankRun.created_at.desc())
         .all()
     )
+    
     return runs

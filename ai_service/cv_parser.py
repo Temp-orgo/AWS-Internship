@@ -139,6 +139,156 @@ def parse_cv(
     llm: JobParserLLM,
     max_retries: int = MAX_RETRIES,
 ) -> CandidateProfile:
+    import os
+    import re
+    import uuid
+    mode = os.getenv("CV_PARSER_MODE", "fast").strip().lower()
+    
+    # In fast mode, bypass the generative LLM entirely and map blocks to evidence directly.
+    # This solves the 5-second SLA requirement for CV parsing.
+    if mode == "fast" and cv.blocks:
+        evidence_items = []
+        max_evidence = int(os.getenv("CV_PARSER_MAX_EVIDENCE_ITEMS", "300"))
+        blocks = cv.blocks
+
+        # Ensure we don't drop important sections if we have to truncate
+        # Determine priority: Education > Experience > Skills > Others
+        def block_priority(b):
+            h = (b.get("heading") or "").lower()
+            if "education" in h: return 0
+            if "experience" in h or "work" in h or "employment" in h: return 1
+            if "skill" in h: return 2
+            return 3
+
+        # We want to process sequentially, but if processing sequentially would exceed max_evidence,
+        # we might need to prioritize. Actually, we can just parse them all, then sort/truncate if needed.
+        all_parsed_items = []
+        current_section = "other"
+
+        for b in blocks:
+            heading = b.get("heading") or "Unknown"
+            h_lower = heading.lower()
+            text = b.get("text", "")
+            page_num = b.get("source_page")
+            block_id = b.get("id") or str(uuid.uuid4())
+
+            # Determine major section from heading
+            if re.search(r'\b(education|university|college)\b', h_lower):
+                current_section = "education"
+            elif re.search(r'\b(experience|work|employment|engineer|developer)\b', h_lower):
+                current_section = "work_experience"
+            elif re.search(r'\b(skill|skills|technologies|programming|framework|frameworks|database|databases|version|software)\b', h_lower):
+                current_section = "technical_skill"
+            elif re.search(r'\b(project|projects)\b', h_lower):
+                current_section = "project_experience"
+            elif re.search(r'\b(publication|publications|research)\b', h_lower):
+                current_section = "research_experience"
+            elif re.search(r'\b(achievement|achievements|award|awards)\b', h_lower):
+                current_section = "achievement"
+            elif re.search(r'\b(pastime|pastimes|activity|activities|hobby|hobbies)\b', h_lower):
+                current_section = "other"
+            
+            ev_type = current_section
+            
+            # If the text itself screams 'work_experience' (e.g. Responsibilities), override
+            if "responsibilities:" in text.lower():
+                ev_type = "work_experience"
+
+            # Determine prefix context (role, company, dates)
+            prefix = ""
+            lines = text.strip().split('\n')
+            if ev_type in ("work_experience", "project_experience"):
+                for line in lines[:4]:
+                    if __import__("re").match(r'^\s*[-*\u2022\u25E6\u2023\u2043]', line) or len(line) > 120:
+                        break
+                    prefix += line.strip() + " | "
+                prefix = prefix.strip(" | ")
+
+            # Split logic for all types to extract atomic evidence items
+            import re
+            
+            if ev_type == "technical_skill":
+                # For skills, split by comma, newline, or bullets
+                parts = re.split(r'[,\n\u2022\u25E6\u2023\u2043]+', text)
+            else:
+                # For non-skills, split by double newlines or bullets
+                parts = re.split(r'\n\s*\n|\n\s*(?:[-*\u2022\u25E6\u2023\u2043])\s*|\s+(?:[-*\u2022\u25E6\u2023\u2043])\s+', text)
+                
+                # If block is very long and didn't split, try splitting by sentences
+                if len(parts) <= 1 and len(text) > 200:
+                    if ev_type in ("work_experience", "project_experience"):
+                        # Handle fused responsibilities without punctuation
+                        verbs = ["Design", "Implement", "Collaborate", "Communicate", "Develop", "Write", "Prepare", "Fix", "Reduce", "Create", "Manage", "Lead", "Build", "Optimized"]
+                        modified_text = text
+                        for verb in verbs:
+                            modified_text = re.sub(r'([a-z0-9:,])\s+(' + verb + r'\b)', r'\1\n\2', modified_text)
+                        
+                        parts = []
+                        for chunk in modified_text.split("\n"):
+                            if ". " in chunk:
+                                parts.extend([s.strip() + "." for s in chunk.split(". ") if s.strip()])
+                            else:
+                                parts.append(chunk.strip())
+                    elif ". " in text:
+                        parts = [s.strip() + "." for s in text.split(". ") if s.strip()]
+
+            for p in parts:
+                p = p.strip().strip("-*•◦‣⁃,.")
+                if len(p) < 3: 
+                    continue
+                
+                # Determine a concise name
+                if ev_type == "technical_skill" and len(p) < 60:
+                    name = p
+                else:
+                    words = p.split()
+                    name = " ".join(words[:5])
+                    if len(words) > 5:
+                        name += "..."
+                    
+                all_parsed_items.append({
+                    "evidence_id": str(uuid.uuid4()),
+                    "evidence_type": ev_type,
+                    "name": name.strip(),
+                    "normalized_name": name.strip().lower(),
+                    "source_text": p,
+                    "source_block_id": block_id,
+                    "page_number": page_num,
+                    "section": heading,
+                    "priority": block_priority(b),
+                    "role": prefix if prefix else None
+                })
+
+        # Truncation logic
+        total_parsed = len(all_parsed_items)
+        truncated = False
+        if total_parsed > max_evidence:
+            truncated = True
+            # deterministic selection: sort by priority, then by original order (using index)
+            for i, item in enumerate(all_parsed_items):
+                item["_orig_idx"] = i
+            all_parsed_items.sort(key=lambda x: (x["priority"], x["_orig_idx"]))
+            all_parsed_items = all_parsed_items[:max_evidence]
+            # restore original order
+            all_parsed_items.sort(key=lambda x: x["_orig_idx"])
+            for item in all_parsed_items:
+                del item["_orig_idx"]
+                del item["priority"]
+        else:
+            for item in all_parsed_items:
+                if "priority" in item:
+                    del item["priority"]
+
+        profile = CandidateProfile(
+            evidence_items=all_parsed_items,
+            truncation_metadata={
+                "truncated": truncated,
+                "original_count": total_parsed,
+                "final_count": len(all_parsed_items)
+            }
+        )
+        return profile
+
     prompt = build_parser_prompt(cv)
     last_error = ""
     last_raw = ""
@@ -168,7 +318,25 @@ def parse_cv(
             raise
 
         try:
-            profile = CandidateProfile.model_validate(raw_json)
+            if isinstance(raw_json, list):
+                # Fast mode block classification
+                evidence_items = []
+                block_map = {b["block_id"]: b for b in (cv.blocks or [])}
+                for item in raw_json:
+                    block_id = item.get("block_id")
+                    b = block_map.get(block_id)
+                    if not b:
+                        continue
+                    evidence_items.append({
+                        "evidence_type": item.get("evidence_type", "other"),
+                        "name": item.get("name", "Unknown"),
+                        "source_text": b.get("text", ""),
+                        "page_number": b.get("source_page"),
+                        "section": b.get("heading")
+                    })
+                profile = CandidateProfile(evidence_items=evidence_items)
+            else:
+                profile = CandidateProfile.model_validate(raw_json)
         except ValidationError as exc:
             last_error = str(exc)
             if attempt < max_retries:

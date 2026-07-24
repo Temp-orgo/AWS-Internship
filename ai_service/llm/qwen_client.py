@@ -225,9 +225,20 @@ class QwenGenerativeClient:
             "Generative parser model loaded in %.1f s", elapsed
         )
 
+    def warmup(self) -> float:
+        """Perform a tiny synthetic generation to warm up CUDA kernels. Returns warmup time in seconds."""
+        if not self.is_loaded:
+            self.load()
+        import time
+        t0 = time.perf_counter()
+        self.generate("Return the JSON: {}", max_new_tokens=8)
+        elapsed = time.perf_counter() - t0
+        logger.info("Model warmup completed in %.2f s", elapsed)
+        return elapsed
+
     # ----- generation -------------------------------------------------------
 
-    def generate(self, prompt: str) -> str:
+    def generate(self, prompt: str, max_new_tokens: int | None = None) -> str:
         """Generate a completion from the given prompt.
 
         The model is loaded lazily on first call if not already loaded.
@@ -264,17 +275,20 @@ class QwenGenerativeClient:
                 tokenize=True,
                 return_dict=True,
                 return_tensors="pt",
+                enable_thinking=False,
             ).to(self._model.device)
         except Exception as exc:
             raise ModelGenerationError(
                 f"Tokenization failed: {exc}"
             ) from exc
 
+        effective_max_tokens = max_new_tokens if max_new_tokens is not None else self.max_new_tokens
+
         try:
             with torch.inference_mode():
                 outputs = self._model.generate(
                     **inputs,
-                    max_new_tokens=self.max_new_tokens,
+                    max_new_tokens=effective_max_tokens,
                     do_sample=False,
                     repetition_penalty=1.05,
                     pad_token_id=self._tokenizer.eos_token_id,

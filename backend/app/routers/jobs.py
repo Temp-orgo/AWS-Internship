@@ -218,9 +218,11 @@ def _create_job_application_in_transaction(
             note="Candidate submitted the application.",
         )
     )
-    job_application.ai_cv_parse_status = "pending"
-    job_application.ai_cv_parse_revision += 1
-    job_application.ai_cv_parse_error = None
+    has_cv = any(doc.document_type == "CV" for doc in documents)
+    if has_cv:
+        job_application.ai_cv_parse_status = "pending"
+        job_application.ai_cv_parse_revision += 1
+        job_application.ai_cv_parse_error = None
     db.flush()
 
     created = _load_job_application_detail(db, job_application.id)
@@ -234,11 +236,12 @@ def _create_job_application_in_transaction(
         candidate_user_id=created.candidate_user_id,
         attached_document_ids=[document.id for document in documents],
     )
-    enqueue_cv_parse_job(
-        db,
-        application=created,
-        requester_user_id=current_user.id,
-    )
+    if has_cv:
+        enqueue_cv_parse_job(
+            db,
+            application=created,
+            requester_user_id=current_user.id,
+        )
     return serialize_job_application_detail(created), created.id
 
 

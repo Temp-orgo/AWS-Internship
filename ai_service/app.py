@@ -46,6 +46,12 @@ from ai_service.scoring import (
     truncate_pairs,
 )
 
+from ai_service.criterion_matching import (
+    categorize_criterion,
+    get_exact_match_score,
+    prioritize_evidence,
+    apply_partial_floor,
+)
 
 load_dotenv(Path(__file__).with_name(".env"))
 load_dotenv()
@@ -67,12 +73,19 @@ def _env_float(name: str, default: float) -> float:
 
 MAX_TEXT_CHARS = _env_int("QWEN_MAX_TEXT_CHARS", 12000)
 MAX_PAIRS = _env_int("QWEN_MAX_PAIRS", 128)
-SCORE_TEMPERATURE = _env_float("QWEN_SCORE_TEMPERATURE", 3.0)
+SCORE_TEMPERATURE = _env_float("QWEN_SCORE_TEMPERATURE", 1.0)
 MAX_CANDIDATES = _env_int("QWEN_MAX_CANDIDATES", 50)
 BATCH_PAIR_SIZE = _env_int("QWEN_BATCH_PAIR_SIZE", 32)
 BATCH_MAX_TOTAL_PAIRS = _env_int("QWEN_BATCH_MAX_TOTAL_PAIRS", 512)
+INFERENCE_CHUNK_SIZE = _env_int("QWEN_INFERENCE_CHUNK_SIZE", 128)
 RERANKER_MATCH_THRESHOLD = _env_float("RERANKER_MATCH_THRESHOLD", 0.65)
+RERANKER_PARTIAL_THRESHOLD = _env_float("RERANKER_PARTIAL_THRESHOLD", 0.35)
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "").strip()
+
+CV_PARSER_MAX_NEW_TOKENS = _env_int("CV_PARSER_MAX_NEW_TOKENS", 700)
+CV_PARSER_MODE = os.getenv("CV_PARSER_MODE", "fast").strip().lower()
+CV_PARSER_MAX_EVIDENCE_ITEMS = _env_int("CV_PARSER_MAX_EVIDENCE_ITEMS", 100)
+CV_PARSER_MAX_KEYWORDS = _env_int("CV_PARSER_MAX_KEYWORDS", 20)
 
 FIT_NOTES = [
     "This score is a semantic relevance estimate, not an automatic hiring decision.",
@@ -85,9 +98,11 @@ reranker = QwenReranker()
 parser_client = QwenGenerativeClient()
 
 # Protect the generative model from concurrent execution to avoid GPU OOM.
-PARSER_MAX_CONCURRENCY = _env_int("JOB_PARSER_MAX_CONCURRENCY", 1)
+PARSER_MAX_CONCURRENCY = _env_int("AI_GENERATIVE_CONCURRENCY", _env_int("JOB_PARSER_MAX_CONCURRENCY", 1))
 parser_semaphore = asyncio.Semaphore(PARSER_MAX_CONCURRENCY)
-JOB_PARSER_PRELOAD = os.getenv("JOB_PARSER_PRELOAD", "false").strip().lower() == "true"
+AI_MODEL_PRELOAD = (
+    os.getenv("AI_MODEL_PRELOAD", os.getenv("JOB_PARSER_PRELOAD", "false")).strip().lower() == "true"
+)
 
 
 def require_api_key(
@@ -105,11 +120,12 @@ def require_api_key(
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     reranker.load()
-    if JOB_PARSER_PRELOAD:
-        logger.info("Preloading parser model as requested by JOB_PARSER_PRELOAD")
+    if AI_MODEL_PRELOAD:
+        logger.info("Preloading parser model (AI_MODEL_PRELOAD=true)")
         try:
-            # We run it in a thread so it doesn't block the loop startup.
             await asyncio.to_thread(parser_client.load)
+            warmup_time = await asyncio.to_thread(parser_client.warmup)
+            logger.info("Parser model preloaded and warmed up in %.2fs", warmup_time)
         except Exception as exc:
             logger.error(f"Failed to preload parser: {exc}")
     yield
@@ -132,14 +148,17 @@ def health() -> HealthResponse:
     )
 
 
-@app.get("/health/parser", response_model=ParserHealthResponse)
-def health_parser() -> ParserHealthResponse:
-    return ParserHealthResponse(
-        configured=True,
-        loaded=parser_client.is_loaded,
-        device=parser_client._device_setting,
-        model=os.path.basename(parser_client.model_path),
-    )
+@app.get("/health/parser", response_model=dict)
+def health_parser() -> dict:
+    return {
+        "configured": True,
+        "loaded": parser_client.is_loaded,
+        "device": parser_client._device_setting,
+        "model": os.path.basename(parser_client.model_path),
+        "warm": parser_client.is_loaded,
+        "max_new_tokens": parser_client.max_new_tokens,
+        "concurrency_limit": PARSER_MAX_CONCURRENCY,
+    }
 
 
 @app.post("/parse-job", response_model=ParsedJobProfile)
@@ -224,10 +243,10 @@ async def parse_cv_endpoint(
 ) -> CandidateProfile:
     # 1. Validation and preparation
     try:
-        cleaned_text = clean_cv_text(request.document_text)
-        if not cleaned_text:
-            raise ValueError("CV text is empty after cleaning.")
-        cv_input = CVParsingInput(document_text=cleaned_text)
+        cv_input = CVParsingInput(
+            document_text=request.document_text,
+            blocks=request.blocks
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=422,
@@ -243,16 +262,17 @@ async def parse_cv_endpoint(
 
         t_gen_start = time.perf_counter()
 
-        class _CountingClient:
-            def __init__(self, inner):
+        class _CVCountingClient:
+            def __init__(self, inner, max_tokens):
                 self._inner = inner
+                self._max_tokens = max_tokens
                 self.calls = 0
 
             def generate(self, prompt: str) -> str:
                 self.calls += 1
-                return self._inner.generate(prompt)
+                return self._inner.generate(prompt, max_new_tokens=self._max_tokens)
 
-        counting_client = _CountingClient(parser_client)
+        counting_client = _CVCountingClient(parser_client, CV_PARSER_MAX_NEW_TOKENS)
 
         try:
             profile = await asyncio.to_thread(parse_cv, cv_input, counting_client)
@@ -281,11 +301,34 @@ async def parse_cv_endpoint(
                 detail={"error": "internal_error", "message": "An unexpected error occurred."},
             )
 
+        # Post-generation output limiting (fast mode)
+        if CV_PARSER_MODE == "fast":
+            if len(profile.evidence_items) > CV_PARSER_MAX_EVIDENCE_ITEMS:
+                profile = CandidateProfile(
+                    headline=profile.headline,
+                    summary=profile.summary,
+                    evidence_items=profile.evidence_items[:CV_PARSER_MAX_EVIDENCE_ITEMS],
+                    search_keywords=profile.search_keywords[:CV_PARSER_MAX_KEYWORDS],
+                )
+            elif len(profile.search_keywords) > CV_PARSER_MAX_KEYWORDS:
+                profile = CandidateProfile(
+                    headline=profile.headline,
+                    summary=profile.summary,
+                    evidence_items=profile.evidence_items,
+                    search_keywords=profile.search_keywords[:CV_PARSER_MAX_KEYWORDS],
+                )
+
         gen_time = time.perf_counter() - t_gen_start
+        total_time = time.perf_counter() - t0
         logger.info(
-            f"Parsed CV: {len(profile.evidence_items)} evidence items, "
-            f"calls={counting_client.calls}, "
-            f"gen_time={gen_time:.1f}s"
+            "CV parse completed evidence_count=%d calls=%d "
+            "generation_ms=%.0f queue_wait_ms=%.0f total_ms=%.0f repair_used=%s",
+            len(profile.evidence_items),
+            counting_client.calls,
+            gen_time * 1000,
+            wait_time * 1000,
+            total_time * 1000,
+            counting_client.calls > 1,
         )
         return profile
 
@@ -565,7 +608,11 @@ def _build_score_result(raw_score: float, sigmoid_score: float) -> ScoreResult:
     return ScoreResult(**calibrated)
 
 
+
+
+
 @app.post("/match-applications", response_model=MatchApplicationsResponse)
+
 def match_applications(
     request: MatchApplicationsRequest, _: None = Depends(require_api_key)
 ) -> MatchApplicationsResponse:
@@ -590,110 +637,165 @@ def match_applications(
         query += f" - {c.source_text}"
         criteria_queries.append(query)
 
-    # 2. Build evidence documents for all candidates
-    candidate_evidences = []
-    for app_req in request.applications:
-        evidences = []
-        for e in app_req.candidate_profile.evidence_items:
-            doc = f"[{e.evidence_type}] {e.name}"
-            if e.role:
-                doc += f" - Role: {e.role}"
-            if e.skills:
-                doc += f" - Skills: {', '.join(e.skills)}"
-            doc += f" - {e.source_text}"
-            evidences.append((e.name, doc))
-        candidate_evidences.append(evidences)
-
-    # 3. Construct flattened pairs
-    flat_pairs = []
-    # keep track of where each candidate's scores start/end, and where each criterion's scores start/end
-    candidate_offsets = []
-    current_idx = 0
-
-    for evidences in candidate_evidences:
-        candidate_start = current_idx
-        criterion_offsets = []
-        for q in criteria_queries:
-            crit_start = current_idx
-            if not evidences:
-                # If candidate has no evidence, we still need to record that they have 0 evidence items
-                pass
-            else:
-                for _, doc in evidences:
-                    flat_pairs.append((q, doc))
-                    current_idx += 1
-            criterion_offsets.append((crit_start, current_idx))
-        candidate_offsets.append((candidate_start, current_idx, criterion_offsets))
-
-    if len(flat_pairs) > BATCH_MAX_TOTAL_PAIRS:
-         raise HTTPException(
-            status_code=400,
-            detail=f"Too many total pairs. Maximum is {BATCH_MAX_TOTAL_PAIRS}",
-        )
-
-    # 4. Batch Score
-    scores = []
-    if flat_pairs:
-        model_pairs = truncate_pairs(flat_pairs, MAX_TEXT_CHARS)
-        _, sigmoid_scores = _predict_model_pairs(model_pairs, batch_size=BATCH_PAIR_SIZE)
-        scores = sigmoid_scores
-
-    # 5. Reconstruct Results
+    # Candidate-level processing
     results = []
-    for app_req, (_, _, crit_offsets), evidences in zip(
-        request.applications, candidate_offsets, candidate_evidences
-    ):
-        crit_results = []
-        for c_idx, (crit, (start, end)) in enumerate(
-            zip(request.job_profile.criteria, crit_offsets)
-        ):
-            if start == end:
-                # No evidence
+
+    for app_req in request.applications:
+        try:
+            # Build all pairs for this candidate
+            evidences = []
+            candidate_pairs = []
+            criterion_offsets = []
+            current_idx = 0
+
+            deterministic_scores = {}
+            for q_idx, c in enumerate(request.job_profile.criteria):
+                q = criteria_queries[q_idx]
+                crit_start = current_idx
+                
+                category = categorize_criterion(q, c.name)
+                if category:
+                    ev_list = prioritize_evidence(category, q, app_req.candidate_profile.evidence_items)
+                else:
+                    ev_list = app_req.candidate_profile.evidence_items
+                    
+                if ev_list:
+                    for e in ev_list:
+                        doc = f"[{e.evidence_type}] {e.name}"
+                        if e.role:
+                            doc += f" - Role: {e.role}"
+                        if e.section and str(e.section).strip().lower() not in ("unknown", "", "none"):
+                            doc += f" - Context: {e.section}"
+                        if e.skills:
+                            doc += f" - Skills: {', '.join(e.skills)}"
+                        doc += f" - {e.source_text}"
+                        
+                        candidate_pairs.append((q, doc))
+                        evidences.append((e.name, doc))
+                        
+                        if category:
+                            exact_score = get_exact_match_score(category, q, e)
+                            if exact_score is not None:
+                                deterministic_scores[current_idx] = exact_score
+                                
+                        current_idx += 1
+                criterion_offsets.append((crit_start, current_idx))
+                
+            candidate_scores = []
+            
+            # GPU Micro-batching
+            for chunk_start in range(0, len(candidate_pairs), INFERENCE_CHUNK_SIZE):
+                chunk = candidate_pairs[chunk_start:chunk_start + INFERENCE_CHUNK_SIZE]
+                raw_chunk, sig_chunk = _predict_model_pairs(
+                    truncate_pairs(chunk, MAX_TEXT_CHARS),
+                    batch_size=BATCH_PAIR_SIZE,
+                )
+                calibrated_chunk = []
+                for i, r in enumerate(raw_chunk):
+                    pair_idx = chunk_start + i
+                    if pair_idx in deterministic_scores:
+                        calibrated_chunk.append(deterministic_scores[pair_idx])
+                    else:
+                        calibrated_chunk.append(calibrate_raw_score(r, SCORE_TEMPERATURE)["calibrated_score"])
+                # DEBUG START
+                for i in range(len(raw_chunk)):
+                    logger.info("PAIR: %s <--> %s", chunk[i][0][:50], chunk[i][1][:50])
+                    logger.info("SCORES: raw=%.4f sig=%.4f cal=%.4f", raw_chunk[i], sig_chunk[i], calibrated_chunk[i])
+                # DEBUG END
+                candidate_scores.extend(calibrated_chunk)
+
+            crit_results = []
+            internal_candidate_score = 0.0
+
+            for c_idx, (crit, (start, end)) in enumerate(
+                zip(request.job_profile.criteria, criterion_offsets)
+            ):
+                if start == end:
+                    crit_results.append(
+                        CriterionMatchResult(
+                            criterion_index=c_idx,
+                            criterion_name=crit.name,
+                            criterion_source_text=crit.source_text,
+                            importance=crit.importance,
+                            status="insufficient_evidence",
+                            match_status="not_matched",
+                            matched=False,
+                            explanation="Candidate provided no evidence.",
+                        )
+                    )
+                    continue
+
+                crit_scores = candidate_scores[start:end]
+                best_idx = max(range(len(crit_scores)), key=crit_scores.__getitem__)
+                best_score = crit_scores[best_idx]
+                best_evidence_name, best_evidence_doc = evidences[start + best_idx]
+
+                cat = categorize_criterion(criteria_queries[c_idx], crit.name)
+                best_score = apply_partial_floor(cat, best_score, best_evidence_doc, RERANKER_PARTIAL_THRESHOLD)
+
+                if best_score >= RERANKER_MATCH_THRESHOLD:
+                    status = "matched"
+                    match_status = "matched"
+                    matched = True
+                    explanation = "Candidate evidence strongly matches the criterion."
+                elif best_score >= RERANKER_PARTIAL_THRESHOLD:
+                    status = "partial"
+                    match_status = "partially_matched"
+                    matched = False
+                    explanation = "Candidate evidence partially matches the criterion."
+                else:
+                    status = "insufficient_evidence"
+                    match_status = "not_matched"
+                    matched = False
+                    explanation = "Candidate evidence does not sufficiently match the criterion."
+
+                # Update internal score
+                # Weighting: Required=3, Preferred=1, matched=1.0, partial=0.5, insufficient=0.0
+                weight = 3.0 if crit.importance.lower() == "required" else 1.0
+                score_multiplier = 0.0
+                if status == "matched":
+                    score_multiplier = 1.0
+                elif status == "partial":
+                    score_multiplier = 0.5
+                    
+                internal_candidate_score += (weight * score_multiplier * best_score)
+
                 crit_results.append(
                     CriterionMatchResult(
                         criterion_index=c_idx,
                         criterion_name=crit.name,
                         criterion_source_text=crit.source_text,
                         importance=crit.importance,
-                        status="not_matched",
-                        explanation="Candidate provided no evidence.",
+                        status=status,
+                        match_status=match_status,
+                        matched=matched,
+                        explanation=explanation,
+                        evidence_text=best_evidence_doc,
+                        evidence_name=best_evidence_name,
+                        internal_evidence_score=float(best_score),
                     )
                 )
-                continue
 
-            # Find best evidence
-            crit_scores = scores[start:end]
-            best_idx = max(range(len(crit_scores)), key=crit_scores.__getitem__)
-            best_score = crit_scores[best_idx]
-            best_evidence_name, best_evidence_doc = evidences[best_idx]
-
-            if best_score >= RERANKER_MATCH_THRESHOLD:
-                status = "matched"
-                explanation = "Candidate evidence strongly matches the criterion."
-            else:
-                status = "not_matched"
-                explanation = "Candidate evidence does not sufficiently match the criterion."
-
-            crit_results.append(
-                CriterionMatchResult(
-                    criterion_index=c_idx,
-                    criterion_name=crit.name,
-                    criterion_source_text=crit.source_text,
-                    importance=crit.importance,
-                    status=status,
-                    explanation=explanation,
-                    evidence_text=best_evidence_doc,
-                    evidence_name=best_evidence_name,
-                    internal_evidence_score=float(best_score),
+            results.append(
+                CandidateMatchResult(
+                    application_id=app_req.application_id,
+                    criterion_results=crit_results,
+                    internal_candidate_score=internal_candidate_score,
                 )
             )
+            
+            # log pair count and chunk count
+            logger.info(f"Candidate {app_req.application_id} processed: {len(candidate_pairs)} pairs in {(len(candidate_pairs) + INFERENCE_CHUNK_SIZE - 1) // INFERENCE_CHUNK_SIZE} chunks")
 
-        results.append(
-            CandidateMatchResult(
-                application_id=app_req.application_id,
-                criterion_results=crit_results,
+        except Exception as exc:
+            logger.error(f"Error processing candidate {app_req.application_id}: {exc}")
+            results.append(
+                CandidateMatchResult(
+                    application_id=app_req.application_id,
+                    criterion_results=[],
+                    error=str(exc)
+                )
             )
-        )
 
     return MatchApplicationsResponse(
         model_name=MODEL_NAME,

@@ -74,7 +74,7 @@ _MD_FENCE_RE = re.compile(
 )
 
 
-def extract_json(raw: str) -> dict:
+def extract_json(raw: str) -> dict | list:
     """Extract a single top-level JSON object from raw LLM output.
 
     Handles:
@@ -105,19 +105,29 @@ def extract_json(raw: str) -> dict:
     # 2) Try parsing directly.
     try:
         parsed = json.loads(text)
-        if isinstance(parsed, dict):
+        if isinstance(parsed, (dict, list)):
             return parsed
     except json.JSONDecodeError:
         pass
 
-    # 3) Locate the first { ... } block.
+    # 3) Locate the first { ... } block or [ ... ] block.
     brace_start = text.find("{")
     brace_end = text.rfind("}")
+    bracket_start = text.find("[")
+    bracket_end = text.rfind("]")
+    
+    candidates = []
     if brace_start != -1 and brace_end > brace_start:
-        candidate = text[brace_start : brace_end + 1]
+        candidates.append((brace_start, text[brace_start : brace_end + 1]))
+    if bracket_start != -1 and bracket_end > bracket_start:
+        candidates.append((bracket_start, text[bracket_start : bracket_end + 1]))
+        
+    candidates.sort(key=lambda x: x[0])
+    
+    for _, candidate in candidates:
         try:
             parsed = json.loads(candidate)
-            if isinstance(parsed, dict):
+            if isinstance(parsed, (dict, list)):
                 return parsed
         except json.JSONDecodeError:
             pass
