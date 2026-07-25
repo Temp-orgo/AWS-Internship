@@ -48,6 +48,44 @@ function cloneWithoutPassword(user) {
   return safeUser;
 }
 
+function userIdentityKey(user) {
+  return String(user?.appUserId || user?.email || user?._id || "")
+    .normalize("NFC")
+    .toLowerCase();
+}
+
+function userQualityScore(user) {
+  let score = 0;
+  if (user?.appUserId) score += 8;
+  if (user?.email) score += 4;
+  if (user?.displayName) score += 2;
+  if (user?.updatedAt) score += 1;
+  return score;
+}
+
+function canonicalUser(users) {
+  return (
+    users.filter(Boolean).sort((left, right) => {
+      const scoreDelta = userQualityScore(right) - userQualityScore(left);
+      if (scoreDelta !== 0) return scoreDelta;
+      return String(right.updatedAt || right.createdAt || "").localeCompare(
+        String(left.updatedAt || left.createdAt || ""),
+      );
+    })[0] || null
+  );
+}
+
+function canonicalUsers(users) {
+  const byIdentity = new Map();
+  users.forEach((user) => {
+    const key = userIdentityKey(user);
+    if (!key) return;
+    const current = byIdentity.get(key);
+    byIdentity.set(key, canonicalUser([current, user]));
+  });
+  return [...byIdentity.values()].filter(Boolean);
+}
+
 function normalizeList(value) {
   return Array.isArray(value) ? value.map(String) : [];
 }
@@ -179,7 +217,7 @@ export const usersRepo = {
   },
 
   async list() {
-    return scanAll(CHAT_TABLES.users);
+    return canonicalUsers(await scanAll(CHAT_TABLES.users));
   },
 
   async listExcept(userId) {
@@ -191,33 +229,33 @@ export const usersRepo = {
 
   async findByEmail(email) {
     if (!email) return null;
-    const users = await this.list();
-    return users.find((user) => user.email === email) || null;
+    const users = await scanAll(CHAT_TABLES.users);
+    return canonicalUser(users.filter((user) => user.email === email));
   },
 
   async findByAppUserId(appUserId) {
     if (!appUserId) return null;
-    const users = await this.list();
-    return users.find((user) => user.appUserId === appUserId) || null;
+    const users = await scanAll(CHAT_TABLES.users);
+    return canonicalUser(users.filter((user) => user.appUserId === appUserId));
   },
 
   async findByEmailOrUsername(email, username) {
-    const users = await this.list();
-    return (
-      users.find(
+    const users = await scanAll(CHAT_TABLES.users);
+    return canonicalUser(
+      users.filter(
         (user) => user.email === email || user.username === username,
-      ) || null
+      ),
     );
   },
 
   async findByAppUserIdOrEmail(appUserId, email) {
-    const users = await this.list();
-    return (
-      users.find(
+    const users = await scanAll(CHAT_TABLES.users);
+    return canonicalUser(
+      users.filter(
         (user) =>
           (appUserId && user.appUserId === appUserId) ||
           (email && user.email === email),
-      ) || null
+      ),
     );
   },
 

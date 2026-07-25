@@ -8,7 +8,8 @@ The current architecture is centered on Kubernetes:
 - Local app dependencies: PostgreSQL, Redis, and DynamoDB Local in Kubernetes.
 - Backend: FastAPI + SQLAlchemy + Alembic.
 - Chat: Node.js + Express + Socket.IO + Redis adapter + DynamoDB tables.
-- Frontend: React + Vite, run locally in dev and deployed to S3/CloudFront in production.
+- Frontend: React + Vite, run locally in dev, deployed in local Kubernetes, and deployable either behind ALB or through S3/CloudFront in production.
+- AI service: standalone FastAPI Qwen service, deployable to Kubernetes when model weights are available.
 - Observability: Prometheus, Grafana, Loki, Alloy, OpenTelemetry Collector, and Tempo.
 - Production path: EKS + ALB + ECR + RDS PostgreSQL + DynamoDB + ElastiCache/Valkey + S3 + CloudFront + GitHub Actions OIDC.
 
@@ -20,6 +21,75 @@ The current architecture is centered on Kubernetes:
 - Local Kubernetes script for macOS/Linux: [scripts/k8s/deploy-local.sh](scripts/k8s/deploy-local.sh)
 - EKS deploy script: [scripts/k8s/deploy-eks.sh](scripts/k8s/deploy-eks.sh)
 - GitHub Actions workflows: [.github/workflows](.github/workflows)
+
+## Kubernetes Component Architecture
+
+Local Kubernetes runs the same service boundaries used for the production path. The local cluster is a `kind` cluster with one control-plane node and two worker nodes.
+
+| Component | Local Kubernetes resource | Purpose | Production equivalent |
+| --- | --- | --- | --- |
+| Frontend | `Deployment/frontend`, `Service/frontend`, host `app.internship.localhost` | React/Vite UI | ALB-hosted container or S3/CloudFront |
+| Backend API | `Deployment/backend`, `Service/backend`, host `api.internship.localhost` | FastAPI REST API, auth, HR/candidate workflows | EKS pods behind ALB |
+| Processing worker | `Deployment/backend-processing-worker` | Claims async parse/rerank/document jobs from Postgres | EKS pods using RDS and AI endpoint |
+| Outbox dispatcher | `Deployment/backend-outbox-dispatcher` | Claims transactional outbox events | EKS pod publishing to SQS |
+| Chat service | `Deployment/chat-service`, `Service/chat-service`, host `chat.internship.localhost` | REST + Socket.IO realtime chat | EKS pods behind ALB |
+| PostgreSQL | `Deployment/postgres`, `Service/postgres` | Local backend database | RDS PostgreSQL |
+| Redis | `Deployment/redis`, `Service/redis` | Socket.IO adapter pub/sub | ElastiCache/Valkey Redis |
+| DynamoDB Local | `Deployment/dynamodb-local`, `Service/dynamodb-local` | Local chat tables | DynamoDB tables |
+| AI service | `Deployment/ai-service`, `Service/ai-service` | Qwen parse/rerank/match provider | GPU-capable EKS node group or external AI endpoint |
+| Observability | `monitoring` namespace | Metrics, logs, traces, dashboards | Managed or self-hosted observability stack |
+
+AI service is not deployed by default because it loads large model weights at startup. Use the `IncludeAi` or `--include-ai` path only after the `ai-models` PVC contains the model directories or your AI image provides the same `/app/models` layout.
+
+```mermaid
+flowchart TB
+  Browser[Browser or test client]
+
+  subgraph Kind[Kind cluster internship-local]
+    Ingress[ingress-nginx]
+
+    subgraph App[namespace internship]
+      Frontend[frontend pods]
+      Backend[backend pods x2]
+      Worker[processing worker pods]
+      Outbox[outbox dispatcher]
+      Chat[chat-service pods]
+      AI[ai-service optional]
+      Postgres[(Postgres)]
+      Redis[(Redis)]
+      Dynamo[(DynamoDB Local)]
+    end
+
+    subgraph Obs[namespace monitoring]
+      Prometheus[Prometheus]
+      Grafana[Grafana]
+      Loki[Loki]
+      OTel[OTel Collector]
+      Tempo[Tempo]
+    end
+  end
+
+  Browser --> Ingress
+  Ingress --> Frontend
+  Ingress --> Backend
+  Ingress --> Chat
+  Frontend --> Backend
+  Frontend --> Chat
+  Backend --> Postgres
+  Worker --> Postgres
+  Worker -. parse and match .-> AI
+  Outbox --> Postgres
+  Chat --> Redis
+  Chat --> Dynamo
+  Prometheus --> Backend
+  Prometheus --> Worker
+  Prometheus --> Chat
+  Backend -. traces .-> OTel --> Tempo
+  Chat -. traces .-> OTel
+  Grafana --> Prometheus
+  Grafana --> Loki
+  Grafana --> Tempo
+```
 
 ## New Developer Setup
 
@@ -90,6 +160,12 @@ Run this from the repository root:
 docker compose up -d --build db redis dynamodb-local backend chat-service frontend
 ```
 
+Start the AI service only when local model weights exist under `models/`:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.ai-service.yml up -d --build
+```
+
 Wait for health checks:
 
 ```bash
@@ -157,6 +233,12 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 .\scripts\k8s\deploy-local.ps1 -RecreateCluster
 ```
 
+To include the AI service, prepare the AI model PVC first and add `-IncludeAi`:
+
+```powershell
+.\scripts\k8s\deploy-local.ps1 -RecreateCluster -IncludeAi
+```
+
 macOS/Linux:
 
 ```bash
@@ -164,7 +246,19 @@ chmod +x scripts/k8s/deploy-local.sh
 ./scripts/k8s/deploy-local.sh --recreate-cluster
 ```
 
-Run the frontend against the local Kubernetes ingress:
+To include the AI service:
+
+```bash
+./scripts/k8s/deploy-local.sh --recreate-cluster --include-ai
+```
+
+Open the in-cluster frontend through local ingress:
+
+```text
+http://app.internship.localhost:8080
+```
+
+For active frontend development, you can still run Vite outside the cluster against local Kubernetes ingress:
 
 ```powershell
 Push-Location frontend
@@ -188,6 +282,7 @@ npm run dev -- --host 127.0.0.1
 Kubernetes health URLs:
 
 ```text
+http://app.internship.localhost:8080
 http://api.internship.localhost:8080/health/ready
 http://chat.internship.localhost:8080/health/ready
 ```

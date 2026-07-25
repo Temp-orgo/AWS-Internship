@@ -5,10 +5,18 @@ flowchart TB
         Ingress[ingress-nginx<br/>local 8080/8443]
 
         subgraph AppNS["Namespace: internship"]
+            FrontendSvc[Service frontend]
+            FrontendPods[React/Vite Deployment]
             BackendSvc[Service backend]
             BackendPods[FastAPI Deployment]
+            WorkerSvc[Service backend-processing-worker]
+            WorkerPods[Processing Worker Deployment]
+            OutboxSvc[Service backend-outbox-dispatcher]
+            OutboxPods[Outbox Dispatcher Deployment]
             ChatSvc[Service chat-service]
             ChatPods[Socket.IO Deployment]
+            AiSvc[Service ai-service]
+            AiPods[Qwen AI Service Deployment<br/>optional model PVC]
             HPA[HPA + PDB]
 
             MigrateJob[Alembic Migration Job]
@@ -32,23 +40,35 @@ flowchart TB
     end
 
     Browser --> Ingress
+    Ingress --> FrontendSvc --> FrontendPods
     Ingress --> BackendSvc --> BackendPods
     Ingress --> ChatSvc --> ChatPods
 
     BackendPods --> Postgres
+    WorkerPods --> Postgres
+    WorkerPods --> AiSvc --> AiPods
+    OutboxPods --> Postgres
     ChatPods --> Redis
     ChatPods --> Dynamo
+    FrontendPods --> BackendSvc
+    FrontendPods --> ChatSvc
     HPA --> BackendPods
+    HPA --> WorkerPods
     HPA --> ChatPods
+    HPA --> FrontendPods
 
     MigrateJob --> Postgres
     ChatInitJob --> Dynamo
 
     Prometheus -->|ServiceMonitor| BackendSvc
+    Prometheus -->|ServiceMonitor| WorkerSvc
+    Prometheus -->|ServiceMonitor| OutboxSvc
     Prometheus -->|ServiceMonitor| ChatSvc
 
     Alloy -->|Pod logs| Loki
     BackendPods -->|OTLP traces| OTel
+    WorkerPods -->|OTLP traces| OTel
+    OutboxPods -->|OTLP traces| OTel
     ChatPods -->|OTLP traces| OTel
     OTel --> Tempo
     Grafana --> Prometheus

@@ -14,3 +14,11 @@ controller:
     nodePorts:
       http: 30080
       https: 30443
+
+  livenessProbe:
+    timeoutSeconds: 5
+    failureThreshold: 10
+
+  readinessProbe:
+    timeoutSeconds: 5
+    failureThreshold: 6

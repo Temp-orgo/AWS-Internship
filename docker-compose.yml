@@ -98,8 +98,8 @@ services:
     build:
       context: ./frontend
     environment:
-      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:${BACKEND_PORT:-8001}}
-      VITE_CHAT_API_BASE_URL: ${VITE_CHAT_API_BASE_URL:-http://localhost:${CHAT_PORT:-3000}}
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://127.0.0.1:8001}
+      VITE_CHAT_API_BASE_URL: ${VITE_CHAT_API_BASE_URL:-http://127.0.0.1:3000}
     ports:
       - "5173:5173"
     depends_on:
@@ -123,6 +123,12 @@ services:
       AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-local}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-local}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+      S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-}
+      CHAT_UPLOAD_PREFIX: ${CHAT_UPLOAD_PREFIX:-chat-service}
+      CHAT_MAX_IMAGE_BYTES: ${CHAT_MAX_IMAGE_BYTES:-5242880}
       DYNAMODB_ENDPOINT: http://dynamodb-local:8000
 
       DYNAMODB_USERS_TABLE: ${DYNAMODB_USERS_TABLE:-ChatUsers}
