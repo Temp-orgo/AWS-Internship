@@ -11,11 +11,13 @@ data:
 
   BACKEND_CORS_ORIGINS: >-
     http://localhost:5173,
-    http://127.0.0.1:5173
+    http://127.0.0.1:5173,
+    http://app.internship.localhost:8080
 
   CHAT_CORS_ORIGIN: >-
     http://localhost:5173,
-    http://127.0.0.1:5173
+    http://127.0.0.1:5173,
+    http://app.internship.localhost:8080
   CHAT_LOG_LEVEL: info
   CHAT_MAX_MESSAGE_LENGTH: "4000"
   REDIS_ADAPTER_REQUIRED: "true"
@@ -48,6 +50,9 @@ data:
   REDIS_URL: redis://redis:6379
 
   AWS_REGION: ap-southeast-1
+  CHAT_UPLOAD_PREFIX: chat-service
+  CHAT_MAX_IMAGE_BYTES: "5242880"
+  S3_ENDPOINT_URL: ""
   DYNAMODB_ENDPOINT: http://dynamodb-local:8000
   DYNAMODB_USERS_TABLE: ChatUsers
   DYNAMODB_GROUPS_TABLE: ChatGroups

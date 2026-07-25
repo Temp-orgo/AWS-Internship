@@ -1,23 +1,122 @@
-# Chang 9 Kubernetes/EKS Runbook
+# Chapter 9 Kubernetes/EKS Runbook
 
 This runbook is for teammates who want to run the project from a clean laptop on Windows, macOS, or Linux.
 
-Local Kubernetes runs on `kind` and uses in-cluster PostgreSQL, Redis, and DynamoDB Local. Production/EKS uses AWS managed services and GitHub Actions.
+Local Kubernetes runs on `kind` and uses in-cluster PostgreSQL, Redis, DynamoDB Local, frontend, backend, workers, chat, and optional AI service. Production/EKS uses AWS managed services and GitHub Actions.
 
 ## 0. What You Will Get
 
 After a successful local run:
 
+- Frontend: `http://app.internship.localhost:8080`
 - API: `http://api.internship.localhost:8080/health/ready`
 - Chat: `http://chat.internship.localhost:8080/health/ready`
 - Backend port-forward fallback: `http://127.0.0.1:8001/health/ready`
 - Chat port-forward fallback: `http://127.0.0.1:3002/health/ready`
+- AI service fallback when enabled: `http://127.0.0.1:8010/health`
 - Grafana: `http://127.0.0.1:3001`
 - Kubernetes namespaces:
   - `internship` for app and local databases
   - `monitoring` for Prometheus, Grafana, Loki, Alloy, Tempo, and OTel Collector
 
 The first full run can take 10-25 minutes because Docker images and Helm charts are downloaded.
+
+AI service is opt-in for local Kubernetes. It loads Qwen model weights at startup, so enable it only after the `ai-models` PVC contains `qwen3-reranker-0.6b` and any parser model you plan to use, or after you build an AI image that expects the same `/app/models` layout.
+
+## 0.1 Current Component Map
+
+| Component | Local resource | Exposed by | Production equivalent |
+| --- | --- | --- | --- |
+| Frontend | `Deployment/frontend`, `Service/frontend` | `app.internship.localhost:8080` | ALB container route or S3/CloudFront |
+| Backend API | `Deployment/backend`, `Service/backend` | `api.internship.localhost:8080` | EKS pods behind ALB |
+| Processing worker | `Deployment/backend-processing-worker` | metrics service only | EKS worker pods |
+| Outbox dispatcher | `Deployment/backend-outbox-dispatcher` | metrics service only | EKS dispatcher publishing SQS |
+| Chat service | `Deployment/chat-service`, `Service/chat-service` | `chat.internship.localhost:8080` | EKS pods behind ALB |
+| Postgres | `Deployment/postgres`, `Service/postgres` | cluster DNS only | RDS PostgreSQL |
+| Redis | `Deployment/redis`, `Service/redis` | cluster DNS only | ElastiCache/Valkey |
+| DynamoDB Local | `Deployment/dynamodb-local`, `Service/dynamodb-local` | cluster DNS only | DynamoDB tables |
+| AI service | `Deployment/ai-service`, `Service/ai-service` | port-forward or cluster DNS | GPU EKS node group or external AI endpoint |
+
+## 0.2 Integrate The AI Model Into kind
+
+Skip this section until you have local model directories. The backend and processing workers run without AI, but parse/rerank jobs need `ai-service` plus model weights.
+
+Expected local layout from the repository root:
+
+```text
+models/
+  qwen3-reranker-0.6b/
+  qwen3-4b-instruct/          # optional unless you need job/CV parser generation
+```
+
+Recommended local mode: run the AI service outside kind with Docker Compose and point kind workloads to `host.docker.internal`. This avoids copying the large CUDA image into every kind node.
+
+```powershell
+docker compose -f docker-compose.ai-service.yml up -d --build ai-service
+Invoke-RestMethod http://127.0.0.1:8010/health
+
+$tmp = Join-Path $env:TEMP 'internship-config-ai.yaml'
+kubectl get configmap internship-config -n internship -o yaml | Set-Content $tmp
+(Get-Content $tmp) -replace 'AI_SERVICE_BASE_URL: http://ai-service:8010','AI_SERVICE_BASE_URL: http://host.docker.internal:8010' | Set-Content $tmp
+kubectl apply -f $tmp
+kubectl rollout restart deployment/backend deployment/backend-processing-worker -n internship
+kubectl rollout status deployment/backend -n internship --timeout=180s
+kubectl rollout status deployment/backend-processing-worker -n internship --timeout=180s
+```
+
+Verify from inside the cluster:
+
+```powershell
+kubectl exec -n internship deployment/backend -- python -c "import urllib.request; print(urllib.request.urlopen('http://host.docker.internal:8010/health', timeout=20).read().decode())"
+```
+
+In-cluster mode is also supported when the kind cluster or EKS node group has enough disk, memory, and GPU runtime support.
+
+Build and load the AI service image:
+
+```powershell
+docker build -t internship-ai-service:local -f Dockerfile.ai-service .
+kind load docker-image internship-ai-service:local --name internship-local
+```
+
+Create the AI PVC and temporarily stop the AI deployment if it starts before models are copied:
+
+```powershell
+kubectl apply --validate=false -f k8s\app\ai-service.yaml
+kubectl scale deployment/ai-service --replicas=0 -n internship
+```
+
+Start a temporary model-loader pod with the same `ai-models` PVC mounted read/write:
+
+```powershell
+kubectl apply --validate=false -f k8s\tools\ai-model-loader.yaml
+kubectl wait --for=condition=Ready pod/ai-model-loader -n internship --timeout=120s
+```
+
+Copy model directories into the PVC:
+
+```powershell
+kubectl cp .\models\qwen3-reranker-0.6b internship/ai-model-loader:/models/qwen3-reranker-0.6b
+kubectl cp .\models\qwen3-4b-instruct internship/ai-model-loader:/models/qwen3-4b-instruct
+kubectl exec -n internship ai-model-loader -- chmod -R a+rX /models
+kubectl delete pod ai-model-loader -n internship
+```
+
+Start and verify the AI service:
+
+```powershell
+kubectl scale deployment/ai-service --replicas=1 -n internship
+kubectl rollout status deployment/ai-service -n internship --timeout=900s
+kubectl port-forward service/ai-service 8010:8010 -n internship
+```
+
+In another terminal:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8010/health
+```
+
+If the parser model is not available yet, keep `JOB_PARSER_PRELOAD=false`; the reranker health endpoint can still be used to verify the service boots.
 
 ## 1. Prerequisites
 
@@ -166,6 +265,12 @@ For a lightweight laptop run without Grafana/Loki/Tempo:
 .\scripts\k8s\deploy-local.ps1 -RecreateCluster -SkipObservability
 ```
 
+To deploy the AI service too, first populate the `ai-models` PVC or use an AI image compatible with `/app/models`, then run:
+
+```powershell
+.\scripts\k8s\deploy-local.ps1 -RecreateCluster -IncludeAi
+```
+
 ### macOS/Linux
 
 From the repository root:
@@ -185,6 +290,12 @@ For a lightweight laptop run without Grafana/Loki/Tempo:
 
 ```bash
 ./scripts/k8s/deploy-local.sh --recreate-cluster --skip-observability
+```
+
+To deploy the AI service too:
+
+```bash
+./scripts/k8s/deploy-local.sh --recreate-cluster --include-ai
 ```
 
 ## 5. Verify The App
@@ -207,6 +318,7 @@ kubectl wait --for=condition=complete job/backend-migrate job/chat-init -n inter
 
 Expected:
 
+- `frontend` pods are `Running`
 - `backend` pods are `Running`
 - `backend-processing-worker` pods are `Running`
 - `chat-service` pods are `Running`
@@ -219,6 +331,7 @@ Health through local ingress:
 Windows:
 
 ```powershell
+Invoke-RestMethod -Headers @{ Host = "app.internship.localhost" } http://127.0.0.1:8080/
 Invoke-RestMethod http://api.internship.localhost:8080/health/ready
 Invoke-RestMethod http://chat.internship.localhost:8080/health/ready
 ```
@@ -226,6 +339,7 @@ Invoke-RestMethod http://chat.internship.localhost:8080/health/ready
 macOS/Linux:
 
 ```bash
+curl --noproxy '*' -H 'Host: app.internship.localhost' http://127.0.0.1:8080/
 curl --noproxy '*' http://api.internship.localhost:8080/health/ready
 curl --noproxy '*' http://chat.internship.localhost:8080/health/ready
 ```
@@ -248,6 +362,18 @@ Use this when ingress is being debugged or ports `8080/8443` are not available.
 
 Windows, use two terminal windows:
 
+For frontend:
+
+```powershell
+kubectl port-forward service/frontend 5173:5173 -n internship
+```
+
+```powershell
+Invoke-WebRequest http://127.0.0.1:5173/ -UseBasicParsing
+```
+
+For backend:
+
 ```powershell
 kubectl port-forward service/backend 8001:8000 -n internship
 ```
@@ -266,7 +392,22 @@ kubectl port-forward service/chat-service 3002:3000 -n internship
 Invoke-RestMethod http://127.0.0.1:3002/health/ready
 ```
 
+Then for AI when it was deployed:
+
+```powershell
+kubectl port-forward service/ai-service 8010:8010 -n internship
+```
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8010/health
+```
+
 macOS/Linux:
+
+```bash
+kubectl port-forward service/frontend 5173:5173 -n internship
+curl --noproxy '*' http://127.0.0.1:5173/
+```
 
 ```bash
 kubectl port-forward service/backend 8001:8000 -n internship
@@ -276,6 +417,11 @@ curl --noproxy '*' http://127.0.0.1:8001/health/ready
 ```bash
 kubectl port-forward service/chat-service 3002:3000 -n internship
 curl --noproxy '*' http://127.0.0.1:3002/health/ready
+```
+
+```bash
+kubectl port-forward service/ai-service 8010:8010 -n internship
+curl --noproxy '*' http://127.0.0.1:8010/health
 ```
 
 `kubectl port-forward` is a long-running command. Keep it open while you send the request from another terminal.
@@ -365,7 +511,7 @@ curl --noproxy '*' -G "http://127.0.0.1:3101/loki/api/v1/query_range" --data-url
 
 ## 8. Daily Development Loop
 
-After code changes in backend, processing worker, or chat:
+After code changes in frontend, backend, processing worker, or chat:
 
 Windows:
 
@@ -384,7 +530,17 @@ If behavior does not change after a rebuild, make sure the image was loaded into
 ```bash
 kind load docker-image internship-api:local --name internship-local
 kind load docker-image internship-chat:local --name internship-local
-kubectl rollout restart deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
+kind load docker-image internship-frontend:local --name internship-local
+kubectl rollout restart deployment/frontend deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
+```
+
+For AI service changes, build and load the AI image only when the model volume is prepared:
+
+```bash
+docker build -t internship-ai-service:local -f Dockerfile.ai-service .
+kind load docker-image internship-ai-service:local --name internship-local
+kubectl apply -f k8s/app/ai-service.yaml
+kubectl rollout restart deployment/ai-service -n internship
 ```
 
 ## 9. Reset Or Clean Up
@@ -447,7 +603,7 @@ Check these:
 ```bash
 docker ps --filter name=internship-local-control-plane
 kubectl get svc -n ingress-nginx ingress-nginx-controller -o wide
-kubectl describe ingress backend chat-service -n internship
+kubectl describe ingress frontend backend chat-service -n internship
 kubectl logs -n ingress-nginx -l app.kubernetes.io/component=controller --tail=120
 ```
 
@@ -465,7 +621,7 @@ Metrics-server may need one or two scrape cycles.
 ```bash
 kubectl get apiservice v1beta1.metrics.k8s.io
 kubectl top pods -n internship
-kubectl describe hpa backend backend-processing-worker chat-service -n internship
+kubectl describe hpa frontend backend backend-processing-worker chat-service -n internship
 ```
 
 If metrics-server is not available, inspect:
@@ -500,10 +656,26 @@ Rebuilding a Docker image is not enough for kind. Load the image and restart the
 ```bash
 docker build -t internship-api:local ./backend
 docker build -t internship-chat:local ./chat-service
+docker build -t internship-frontend:local ./frontend
 kind load docker-image internship-api:local --name internship-local
 kind load docker-image internship-chat:local --name internship-local
-kubectl rollout restart deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
+kind load docker-image internship-frontend:local --name internship-local
+kubectl rollout restart deployment/frontend deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
 ```
+
+### AI service pod crashes on startup
+
+The AI service loads the reranker model during FastAPI startup. A CrashLoop usually means the model directory is missing from `/app/models/qwen3-reranker-0.6b`, the model is too large for the node, or CUDA was requested on a CPU-only machine.
+
+Inspect:
+
+```bash
+kubectl logs deployment/ai-service -n internship --tail=120
+kubectl describe pod -n internship -l app=ai-service
+kubectl get pvc ai-models -n internship
+```
+
+For CPU-only local tests, keep `QWEN_RERANKER_DEVICE=auto` or `cpu`. For production GPU nodes, use `cuda` only when the node runtime exposes NVIDIA devices.
 
 ### Laptop is slow or pods restart
 
@@ -543,11 +715,13 @@ Required AWS resources:
 
 - EKS cluster
 - AWS Load Balancer Controller
-- ECR repositories for backend and chat
+- ECR repositories for backend, chat, and optionally frontend and AI service
 - RDS PostgreSQL
 - DynamoDB tables
 - ElastiCache/Valkey Redis
-- S3 bucket and CloudFront distribution for frontend
+- SQS Standard queue for transactional outbox production transport
+- S3 bucket and CloudFront distribution for frontend, or an ALB frontend host when running frontend in Kubernetes
+- GPU-capable node group or external AI endpoint when using AI parse/rerank in production
 - GitHub OIDC role for deploy workflow
 
 GitHub Environment secrets:
@@ -565,10 +739,15 @@ GitHub Environment variables:
 - `EKS_CLUSTER_NAME`
 - `ECR_REPOSITORY_BACKEND`
 - `ECR_REPOSITORY_CHAT`
+- `ECR_REPOSITORY_FRONTEND` when deploying frontend in Kubernetes
+- `ECR_REPOSITORY_AI` when deploying AI service in Kubernetes
 - `FRONTEND_ORIGIN`
+- `APP_HOST` when deploying frontend in Kubernetes
 - `API_HOST`
 - `CHAT_HOST`
 - `AI_SERVICE_BASE_URL`
+- `FRONTEND_IMAGE` when deploying frontend in Kubernetes
+- `AI_IMAGE` when deploying AI service in Kubernetes
 - `IRSA_ROLE_ARN`
 - `VITE_API_BASE_URL`
 - `VITE_CHAT_API_BASE_URL`
@@ -587,9 +766,9 @@ Deploy frontend:
 Actions -> Deploy Frontend -> Run workflow
 ```
 
-The backend/chat workflow builds and pushes SHA-tagged images to ECR, updates kubeconfig, applies manifests, runs migration/init jobs, rolls out API, processing-worker, outbox-dispatcher, and chat deployments, and optionally smoke-tests public health URLs.
+The backend/chat workflow builds and pushes SHA-tagged images to ECR, updates kubeconfig, applies manifests, runs migration/init jobs, rolls out API, processing-worker, outbox-dispatcher, and chat deployments, and optionally smoke-tests public health URLs. `scripts/k8s/deploy-eks.sh` also supports `FRONTEND_IMAGE` and `AI_IMAGE`; when those variables are set it applies the frontend and AI Kubernetes manifests too.
 
-The frontend workflow builds Vite with production API/chat URLs, uploads `frontend/dist` to S3, and invalidates CloudFront.
+The frontend workflow can either build Vite with production API/chat URLs, upload `frontend/dist` to S3, and invalidate CloudFront, or publish a frontend container image and set `FRONTEND_IMAGE` plus `APP_HOST` for an ALB-backed Kubernetes frontend.
 
 ## 12. Maintainer Checks
 

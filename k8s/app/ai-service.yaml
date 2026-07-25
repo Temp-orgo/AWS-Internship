@@ -1,0 +1,176 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ai-models
+  namespace: internship
+  labels:
+    app: ai-service
+    app.kubernetes.io/name: ai-service
+    app.kubernetes.io/part-of: internship-platform
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-service
+  namespace: internship
+  labels:
+    app: ai-service
+    app.kubernetes.io/name: ai-service
+    app.kubernetes.io/part-of: internship-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: ai-service
+
+  template:
+    metadata:
+      labels:
+        app: ai-service
+        app.kubernetes.io/name: ai-service
+        app.kubernetes.io/part-of: internship-platform
+
+    spec:
+      serviceAccountName: internship-app
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+
+      containers:
+        - name: ai-service
+          image: internship-ai-service:local
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 8010
+
+          env:
+            - name: AI_SERVICE_HOST
+              value: 0.0.0.0
+            - name: AI_SERVICE_PORT
+              value: "8010"
+            - name: QWEN_RERANKER_MODEL_PATH
+              value: /app/models/qwen3-reranker-0.6b
+            - name: QWEN_RERANKER_DEVICE
+              value: auto
+            - name: QWEN_SCORE_TEMPERATURE
+              value: "3.0"
+            - name: QWEN_MAX_TEXT_CHARS
+              value: "12000"
+            - name: QWEN_MAX_PAIRS
+              value: "128"
+            - name: QWEN_MAX_CANDIDATES
+              value: "50"
+            - name: QWEN_BATCH_PAIR_SIZE
+              value: "32"
+            - name: QWEN_BATCH_MAX_TOTAL_PAIRS
+              value: "512"
+            - name: JOB_PARSER_MODEL
+              value: /app/models/qwen3-4b-instruct
+            - name: JOB_PARSER_DEVICE
+              value: auto
+            - name: JOB_PARSER_DTYPE
+              value: auto
+            - name: JOB_PARSER_MAX_NEW_TOKENS
+              value: "2048"
+            - name: JOB_PARSER_MAX_CONCURRENCY
+              value: "1"
+            - name: JOB_PARSER_ALLOW_DOWNLOAD
+              value: "false"
+            - name: JOB_PARSER_PRELOAD
+              value: "false"
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: all
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: compute,utility
+
+          envFrom:
+            - secretRef:
+                name: internship-secrets
+                optional: true
+
+          volumeMounts:
+            - name: models
+              mountPath: /app/models
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 120
+            periodSeconds: 5
+            timeoutSeconds: 5
+
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+
+          resources:
+            requests:
+              cpu: 500m
+              memory: 4Gi
+            limits:
+              cpu: "2"
+              memory: 10Gi
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: ai-models
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-service
+  namespace: internship
+
+  labels:
+    app: ai-service
+    app.kubernetes.io/name: ai-service
+    app.kubernetes.io/part-of: internship-platform
+
+spec:
+  selector:
+    app: ai-service
+
+  ports:
+    - name: http
+      port: 8010
+      targetPort: http

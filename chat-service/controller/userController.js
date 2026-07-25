@@ -1,7 +1,7 @@
 import "../lib/env.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import cloudinary from "../lib/cloudinary.js";
+import { uploadImageToS3 } from "../lib/s3Storage.js";
 import { safeUser, usersRepo } from "../repositories/chatRepository.js";
 import { io, userSocketMap } from "../server.js";
 
@@ -59,11 +59,16 @@ export const signup = async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
+    const storedProfilePicture = await uploadImageToS3(profilePicture, {
+      folder: "profile-pictures",
+      ownerId: email,
+    });
+
     const newUser = await usersRepo.create({
       username,
       email,
       password: hashedPassword,
-      profilePicture,
+      profilePicture: storedProfilePicture,
       bio: bio || "",
     });
 
@@ -173,16 +178,10 @@ export const updateProfile = async (req, res) => {
     const patch = { username, bio };
 
     if (profilePicture) {
-      if (
-        process.env.CLOUDINARY_CLOUD_NAME &&
-        process.env.CLOUDINARY_API_KEY &&
-        process.env.CLOUDINARY_API_SECRET
-      ) {
-        const uploadResult = await cloudinary.uploader.upload(profilePicture);
-        patch.profilePicture = uploadResult.secure_url;
-      } else {
-        patch.profilePicture = profilePicture;
-      }
+      patch.profilePicture = await uploadImageToS3(profilePicture, {
+        folder: "profile-pictures",
+        ownerId: userId,
+      });
     }
 
     const updatedData = await usersRepo.update(userId, patch);

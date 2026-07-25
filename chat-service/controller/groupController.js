@@ -5,6 +5,7 @@ import {
   populateMessageSender,
   populateUser,
 } from "../repositories/chatRepository.js";
+import { uploadImageToS3 } from "../lib/s3Storage.js";
 import { io, userSocketMap } from "../server.js";
 
 function includesId(list, id) {
@@ -217,11 +218,16 @@ export const sendGroupMessage = async (req, res) => {
       });
     }
 
+    const imageUrl = await uploadImageToS3(image, {
+      folder: "group-messages",
+      ownerId: senderId,
+    });
+
     const newMessage = await messagesRepo.create({
       sender: senderId,
       group: groupId,
       text,
-      image,
+      image: imageUrl,
       seenBy: [senderId],
       clientMessageId,
     });

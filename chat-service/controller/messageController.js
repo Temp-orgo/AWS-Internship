@@ -1,4 +1,4 @@
-import cloudinary from "../lib/cloudinary.js";
+import { uploadImageToS3 } from "../lib/s3Storage.js";
 import { messagesRepo, usersRepo } from "../repositories/chatRepository.js";
 import { io, userSocketMap } from "../server.js";
 
@@ -107,20 +107,10 @@ export const sendMessage = async (req, res) => {
         .json({ success: false, message: "Message must have text or image" });
     }
 
-    let imageUrl;
-    if (
-      image &&
-      process.env.CLOUDINARY_CLOUD_NAME &&
-      process.env.CLOUDINARY_API_KEY &&
-      process.env.CLOUDINARY_API_SECRET
-    ) {
-      const uploadResponse = await cloudinary.uploader.upload(image, {
-        folder: "chat-app/messages",
-      });
-      imageUrl = uploadResponse.secure_url;
-    } else if (image) {
-      imageUrl = image;
-    }
+    const imageUrl = await uploadImageToS3(image, {
+      folder: "messages",
+      ownerId: senderId,
+    });
 
     const newMessage = await messagesRepo.create({
       sender: senderId,

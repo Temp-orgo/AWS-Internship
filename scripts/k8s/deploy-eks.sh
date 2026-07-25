@@ -13,7 +13,10 @@ NAMESPACE="${K8S_NAMESPACE:-internship}"
 FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://app.example.com}"
 API_HOST="${API_HOST:-api.example.com}"
 CHAT_HOST="${CHAT_HOST:-realtime.example.com}"
+APP_HOST="${APP_HOST:-app.example.com}"
 AI_SERVICE_BASE_URL="${AI_SERVICE_BASE_URL:-http://ai-service:8010}"
+FRONTEND_IMAGE="${FRONTEND_IMAGE:-}"
+AI_IMAGE="${AI_IMAGE:-}"
 DYNAMODB_USERS_TABLE="${DYNAMODB_USERS_TABLE:-ChatUsers}"
 DYNAMODB_GROUPS_TABLE="${DYNAMODB_GROUPS_TABLE:-ChatGroups}"
 DYNAMODB_MESSAGES_TABLE="${DYNAMODB_MESSAGES_TABLE:-ChatMessages}"
@@ -83,6 +86,23 @@ sed "s|image: internship-api:local|image: ${BACKEND_IMAGE}|g" \
 sed "s|image: internship-chat:local|image: ${CHAT_IMAGE}|g" \
   k8s/app/chat.yaml > "${tmp_dir}/chat.yaml"
 
+if [[ -n "${FRONTEND_IMAGE}" ]]; then
+  sed \
+    -e "s|image: internship-frontend:local|image: ${FRONTEND_IMAGE}|g" \
+    -e "s|http://api.internship.localhost:8080|https://${API_HOST}|g" \
+    -e "s|http://chat.internship.localhost:8080|https://${CHAT_HOST}|g" \
+    k8s/app/frontend.yaml > "${tmp_dir}/frontend.yaml"
+
+  sed \
+    -e "s|app.example.com|${APP_HOST}|g" \
+    k8s/eks/ingress-frontend-alb.yaml > "${tmp_dir}/ingress-frontend-alb.yaml"
+fi
+
+if [[ -n "${AI_IMAGE}" ]]; then
+  sed "s|image: internship-ai-service:local|image: ${AI_IMAGE}|g" \
+    k8s/app/ai-service.yaml > "${tmp_dir}/ai-service.yaml"
+fi
+
 sed \
   -e "s|api.example.com|${API_HOST}|g" \
   -e "s|realtime.example.com|${CHAT_HOST}|g" \
@@ -97,11 +117,20 @@ kubectl wait --for=condition=complete job/backend-migrate -n "${NAMESPACE}" --ti
 kubectl wait --for=condition=complete job/chat-init -n "${NAMESPACE}" --timeout=300s
 
 kubectl apply -f "${tmp_dir}/backend.yaml"
+if [[ -n "${FRONTEND_IMAGE}" ]]; then
+  kubectl apply -f "${tmp_dir}/frontend.yaml"
+fi
 kubectl apply -f "${tmp_dir}/chat.yaml"
 kubectl apply -f "${tmp_dir}/backend-outbox-dispatcher.yaml"
 kubectl apply -f "${tmp_dir}/backend-processing-worker.yaml"
+if [[ -n "${AI_IMAGE}" ]]; then
+  kubectl apply -f "${tmp_dir}/ai-service.yaml"
+fi
 kubectl apply -f k8s/app/autoscaling.yaml
 kubectl apply -f "${tmp_dir}/ingress-alb.yaml"
+if [[ -n "${FRONTEND_IMAGE}" ]]; then
+  kubectl apply -f "${tmp_dir}/ingress-frontend-alb.yaml"
+fi
 
 if kubectl api-resources | grep -q '^servicemonitors'; then
   kubectl apply -f k8s/observability/service-monitors.yaml
@@ -109,9 +138,15 @@ if kubectl api-resources | grep -q '^servicemonitors'; then
 fi
 
 kubectl rollout status deployment/backend -n "${NAMESPACE}" --timeout=300s
+if [[ -n "${FRONTEND_IMAGE}" ]]; then
+  kubectl rollout status deployment/frontend -n "${NAMESPACE}" --timeout=300s
+fi
 kubectl rollout status deployment/chat-service -n "${NAMESPACE}" --timeout=300s
 kubectl rollout status deployment/backend-outbox-dispatcher -n "${NAMESPACE}" --timeout=300s
 kubectl rollout status deployment/backend-processing-worker -n "${NAMESPACE}" --timeout=300s
+if [[ -n "${AI_IMAGE}" ]]; then
+  kubectl rollout status deployment/ai-service -n "${NAMESPACE}" --timeout=900s
+fi
 
 if [[ -n "${API_HEALTH_URL:-}" ]]; then
   curl -fsS "${API_HEALTH_URL%/}/health/ready"

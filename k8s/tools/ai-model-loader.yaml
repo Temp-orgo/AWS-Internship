@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ai-model-loader
+  namespace: internship
+  labels:
+    app: ai-model-loader
+    app.kubernetes.io/name: ai-model-loader
+    app.kubernetes.io/part-of: internship-platform
+spec:
+  restartPolicy: Never
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: loader
+      image: busybox:1.36
+      command:
+        - sh
+        - -c
+        - mkdir -p /models && chmod -R a+rX /models && sleep 3600
+      volumeMounts:
+        - name: models
+          mountPath: /models
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+  volumes:
+    - name: models
+      persistentVolumeClaim:
+        claimName: ai-models
