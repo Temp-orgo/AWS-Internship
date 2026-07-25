@@ -9,11 +9,17 @@ const region = process.env.AWS_REGION || process.env.S3_REGION || "us-east-1";
 const endpoint = process.env.S3_ENDPOINT_URL || "";
 const bucket = process.env.S3_BUCKET || "";
 const publicBaseUrl = (process.env.S3_PUBLIC_BASE_URL || "").replace(/\/$/, "");
-const uploadPrefix = (process.env.CHAT_UPLOAD_PREFIX || "chat-service").replace(/^\/+|\/+$/g, "");
-const maxImageBytes = Number(process.env.CHAT_MAX_IMAGE_BYTES || 5 * 1024 * 1024);
+const uploadPrefix = (process.env.CHAT_UPLOAD_PREFIX || "chat-service").replace(
+  /^\/+|\/+$/g,
+  "",
+);
+const maxImageBytes = Number(
+  process.env.CHAT_MAX_IMAGE_BYTES || 5 * 1024 * 1024,
+);
 
 const hasStaticCredentials =
-  Boolean(process.env.AWS_ACCESS_KEY_ID) && Boolean(process.env.AWS_SECRET_ACCESS_KEY);
+  Boolean(process.env.AWS_ACCESS_KEY_ID) &&
+  Boolean(process.env.AWS_SECRET_ACCESS_KEY);
 
 const clientConfig = { region };
 
@@ -42,7 +48,12 @@ function extensionForContentType(contentType) {
   if (contentType === "image/png") return ".png";
   if (contentType === "image/gif") return ".gif";
   if (contentType === "image/webp") return ".webp";
-  return `.${contentType.split("/").pop()?.replace(/[^A-Za-z0-9]/g, "") || "bin"}`;
+  return `.${
+    contentType
+      .split("/")
+      .pop()
+      ?.replace(/[^A-Za-z0-9]/g, "") || "bin"
+  }`;
 }
 
 function parseImagePayload(value) {
@@ -56,7 +67,9 @@ function parseImagePayload(value) {
     const body = dataUriMatch[3] || "";
     return {
       contentType,
-      buffer: isBase64 ? Buffer.from(body, "base64") : Buffer.from(decodeURIComponent(body)),
+      buffer: isBase64
+        ? Buffer.from(body, "base64")
+        : Buffer.from(decodeURIComponent(body)),
     };
   }
 

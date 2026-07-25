@@ -64,15 +64,15 @@ function userQualityScore(user) {
 }
 
 function canonicalUser(users) {
-  return users
-    .filter(Boolean)
-    .sort((left, right) => {
+  return (
+    users.filter(Boolean).sort((left, right) => {
       const scoreDelta = userQualityScore(right) - userQualityScore(left);
       if (scoreDelta !== 0) return scoreDelta;
       return String(right.updatedAt || right.createdAt || "").localeCompare(
         String(left.updatedAt || left.createdAt || ""),
       );
-    })[0] || null;
+    })[0] || null
+  );
 }
 
 function canonicalUsers(users) {
@@ -242,7 +242,9 @@ export const usersRepo = {
   async findByEmailOrUsername(email, username) {
     const users = await scanAll(CHAT_TABLES.users);
     return canonicalUser(
-      users.filter((user) => user.email === email || user.username === username),
+      users.filter(
+        (user) => user.email === email || user.username === username,
+      ),
     );
   },
 

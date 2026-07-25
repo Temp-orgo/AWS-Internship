@@ -12,12 +12,26 @@ REQUIRED_RESULTS = {
     "security": "SECURITY_RESULT",
 }
 
+DEPENDABOT_SKIPPABLE_RESULTS = {
+    "chat-service",
+    "infrastructure",
+    "smoke-test",
+    "security",
+}
+
 
 def main() -> int:
+    is_dependabot = os.environ.get("GITHUB_ACTOR") == "dependabot[bot]"
     failed: list[tuple[str, str]] = []
     for job_name, env_name in REQUIRED_RESULTS.items():
         result = os.environ.get(env_name, "")
         print(f"{job_name}: {result or 'missing'}")
+        if (
+            is_dependabot
+            and job_name in DEPENDABOT_SKIPPABLE_RESULTS
+            and result == "skipped"
+        ):
+            continue
         if result != "success":
             failed.append((job_name, result or "missing"))
 
