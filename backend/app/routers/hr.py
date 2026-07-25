@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status, BackgroundTasks
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import models, schemas
@@ -14,11 +14,272 @@ from app.routers.platform_helpers import (
     serialize_job_application_detail,
     serialize_job_posting,
 )
-from app.services.document_text_service import document_text_payload, extract_document_text
+from app.services.document_text_service import document_text_payload
+from app.services.job_parser_task import is_job_parseable
+from app.services.optimistic_concurrency import (
+    VersionedUpdateOutcome,
+    VersionedUpdateResult,
+    invalid_state_transition_detail,
+    update_job_with_version,
+    versioned_update_exception,
+)
+from app.services.processing_jobs import (
+    JOB_TYPE_APPLICATION_RERANK,
+    PROCESSING_ACTIVE_STATUSES,
+    enqueue_application_rerank_job,
+    enqueue_cv_parse_job,
+    enqueue_document_text_extraction_job,
+    enqueue_job_description_parse_job,
+    processing_job_payload,
+)
 from app.services.storage_service import StorageService
-from app.services.job_parser_task import background_parse_job, is_job_parseable
+from app.services.workflow_commands import (
+    APPLICATION_ADVANCE_TRANSITIONS,
+    JobCommand,
+    execute_application_advance_command,
+    execute_application_reject_command,
+    execute_delete_draft_job_command,
+    execute_job_status_command,
+)
+from app.services.workflow_idempotency import run_workflow_command_with_optional_idempotency
 
 router = APIRouter(prefix="/hr", tags=["hr"])
+
+LEGACY_DEPRECATION_SUNSET = "2026-10-01"
+
+JOB_COMMAND_INVALID_MESSAGES = {
+    "publish": "A job can be published only from draft.",
+    "close": "A job can be closed only from published.",
+    "reopen": "A job can be reopened only from closed.",
+    "archive": "A job can be archived only from published.",
+    "delete_draft": "Only draft jobs with no applications can be permanently deleted.",
+}
+
+APPLICATION_COMMAND_INVALID_MESSAGES = {
+    "advance": "This application cannot advance to the requested stage from its current state.",
+    "reject": "This application can no longer be rejected.",
+}
+
+
+def _mark_deprecated(response: Response, *, replacement: str) -> None:
+    for header, value in _deprecation_headers(replacement=replacement).items():
+        response.headers[header] = value
+
+
+def _deprecation_headers(*, replacement: str) -> dict[str, str]:
+    return {
+        "Deprecation": "true",
+        "Sunset": LEGACY_DEPRECATION_SUNSET,
+        "X-Replaced-By": replacement,
+    }
+
+
+def _with_deprecation_headers(exc: HTTPException, *, replacement: str) -> HTTPException:
+    headers = dict(exc.headers or {})
+    headers.update(_deprecation_headers(replacement=replacement))
+    exc.headers = headers
+    return exc
+
+
+def _raise_job_command_failure(
+    result: VersionedUpdateResult,
+    *,
+    job_id: int,
+    expected_version: int,
+    command: str,
+) -> None:
+    raise versioned_update_exception(
+        result,
+        resource_type="job",
+        resource_id=job_id,
+        expected_version=expected_version,
+        not_found_detail="Job not found",
+        forbidden_detail="You do not have access to this job",
+        invalid_transition_message=JOB_COMMAND_INVALID_MESSAGES[command],
+        requested_command=command,
+    )
+
+
+def _raise_application_command_failure(
+    result: VersionedUpdateResult,
+    *,
+    application_id: int,
+    expected_version: int,
+    command: str,
+) -> None:
+    raise versioned_update_exception(
+        result,
+        resource_type="application",
+        resource_id=application_id,
+        expected_version=expected_version,
+        not_found_detail="Job application not found",
+        forbidden_detail="You do not have access to this job application",
+        invalid_transition_message=APPLICATION_COMMAND_INVALID_MESSAGES[command],
+        requested_command=command,
+    )
+
+
+def _run_hr_job_status_command(
+    *,
+    db: Session,
+    current_user: models.User,
+    job_id: int,
+    payload: schemas.JobCommandRequest,
+    command: JobCommand,
+    idempotency_key: str | None,
+):
+    def execute() -> dict:
+        result = execute_job_status_command(
+            db,
+            job_id=job_id,
+            owner_user_id=current_user.id,
+            expected_version=payload.expectedVersion,
+            command=command,
+        )
+        if result.outcome != VersionedUpdateOutcome.SUCCESS:
+            _raise_job_command_failure(
+                result,
+                job_id=job_id,
+                expected_version=payload.expectedVersion,
+                command=command,
+            )
+        if not isinstance(result.resource, models.JobPosting):
+            raise HTTPException(status_code=404, detail="Job not found")
+        return serialize_job_posting(result.resource)
+
+    return run_workflow_command_with_optional_idempotency(
+        db,
+        idempotency_key=idempotency_key,
+        resource_type="job",
+        resource_id=job_id,
+        command=command,
+        actor=current_user,
+        payload=payload.model_dump(),
+        execute=execute,
+    )
+
+
+def _run_delete_draft_job_command(
+    *,
+    db: Session,
+    current_user: models.User,
+    job_id: int,
+    expected_version: int,
+    idempotency_key: str | None,
+):
+    def execute() -> dict:
+        result = execute_delete_draft_job_command(
+            db,
+            job_id=job_id,
+            owner_user_id=current_user.id,
+            expected_version=expected_version,
+        )
+        if result.outcome != VersionedUpdateOutcome.SUCCESS:
+            _raise_job_command_failure(
+                result,
+                job_id=job_id,
+                expected_version=expected_version,
+                command="delete_draft",
+            )
+        terminal_version = result.current_version or expected_version + 1
+        return {
+            "id": job_id,
+            "status": "deleted",
+            "version": terminal_version,
+            "message": "Draft job deleted",
+        }
+
+    return run_workflow_command_with_optional_idempotency(
+        db,
+        idempotency_key=idempotency_key,
+        resource_type="job",
+        resource_id=job_id,
+        command="delete_draft",
+        actor=current_user,
+        payload={"expectedVersion": expected_version},
+        execute=execute,
+    )
+
+
+def _run_hr_application_advance_command(
+    *,
+    db: Session,
+    current_user: models.User,
+    application_id: int,
+    payload: schemas.ApplicationAdvanceRequest,
+    idempotency_key: str | None,
+):
+    def execute() -> dict:
+        result = execute_application_advance_command(
+            db,
+            application_id=application_id,
+            actor_user_id=current_user.id,
+            expected_version=payload.expectedVersion,
+            target_stage=payload.targetStage,
+            note=payload.note,
+            include_candidate=True,
+        )
+        if result.outcome != VersionedUpdateOutcome.SUCCESS:
+            _raise_application_command_failure(
+                result,
+                application_id=application_id,
+                expected_version=payload.expectedVersion,
+                command="advance",
+            )
+        if not isinstance(result.resource, models.JobApplication):
+            raise HTTPException(status_code=404, detail="Application not found")
+        return serialize_job_application_detail(result.resource, include_candidate=True)
+
+    return run_workflow_command_with_optional_idempotency(
+        db,
+        idempotency_key=idempotency_key,
+        resource_type="application",
+        resource_id=application_id,
+        command="advance",
+        actor=current_user,
+        payload=payload.model_dump(),
+        execute=execute,
+    )
+
+
+def _run_hr_application_reject_command(
+    *,
+    db: Session,
+    current_user: models.User,
+    application_id: int,
+    payload: schemas.ApplicationRejectRequest,
+    idempotency_key: str | None,
+):
+    def execute() -> dict:
+        result = execute_application_reject_command(
+            db,
+            application_id=application_id,
+            actor_user_id=current_user.id,
+            expected_version=payload.expectedVersion,
+            reason=payload.reason,
+            include_candidate=True,
+        )
+        if result.outcome != VersionedUpdateOutcome.SUCCESS:
+            _raise_application_command_failure(
+                result,
+                application_id=application_id,
+                expected_version=payload.expectedVersion,
+                command="reject",
+            )
+        if not isinstance(result.resource, models.JobApplication):
+            raise HTTPException(status_code=404, detail="Application not found")
+        return serialize_job_application_detail(result.resource, include_candidate=True)
+
+    return run_workflow_command_with_optional_idempotency(
+        db,
+        idempotency_key=idempotency_key,
+        resource_type="application",
+        resource_id=application_id,
+        command="reject",
+        actor=current_user,
+        payload=payload.model_dump(),
+        execute=execute,
+    )
 
 
 def _get_hr_company_or_404(db: Session, current_user: models.User) -> models.Company:
@@ -72,6 +333,7 @@ def hr_dashboard(
                 "candidate_name": candidate.full_name or candidate.email,
                 "candidate_email": candidate.email,
                 "status": application.status,
+                "version": application.version,
                 "submitted_at": application.submitted_at,
                 "attached_documents_count": len(application.attached_documents),
             }
@@ -89,7 +351,6 @@ def hr_dashboard(
 @router.post("/jobs", response_model=schemas.JobPostingRead, status_code=status.HTTP_201_CREATED)
 def create_hr_job(
     payload: schemas.JobPostingCreate,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
@@ -105,11 +366,17 @@ def create_hr_job(
         job.ai_parse_revision = 1
 
     db.add(job)
-    db.commit()
-    db.refresh(job)
+    db.flush()
 
     if job.ai_parse_status == "pending":
-        background_tasks.add_task(background_parse_job, job.id, job.ai_parse_revision)
+        enqueue_job_description_parse_job(
+            db,
+            job=job,
+            requester_user_id=current_user.id,
+        )
+
+    db.commit()
+    db.refresh(job)
 
     loaded_job = (
         db.query(models.JobPosting)
@@ -158,74 +425,224 @@ def get_hr_job(
 def update_hr_job(
     job_id: int,
     payload: schemas.JobPostingUpdate,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
-    job = require_job_owner(job_id, db, current_user)
-    updates = payload.model_dump(exclude_unset=True)
-
-    # Track if relevant fields changed
-    relevant_fields = {"title", "description", "requirements", "responsibilities"}
-    needs_reparse = any(field in updates and updates[field] != getattr(job, field) for field in relevant_fields)
-
-    for field, value in updates.items():
-        setattr(job, field, value)
-
-    if needs_reparse:
-        if is_job_parseable(job):
-            job.ai_parse_revision += 1
-            job.ai_parse_status = "pending"
-            job.ai_parse_error = None
-            background_tasks.add_task(background_parse_job, job.id, job.ai_parse_revision)
-        else:
-            job.ai_parse_status = "not_started"
-            job.ai_parsed_profile = None
-            job.ai_parse_error = None
-
-    db.commit()
-    db.refresh(job)
-    refreshed = (
-        db.query(models.JobPosting)
-        .options(joinedload(models.JobPosting.company))
-        .filter(models.JobPosting.id == job.id)
-        .first()
+    if payload.status is not None:
+        require_job_owner(job_id, db, current_user)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=invalid_state_transition_detail(
+                resource_type="job",
+                resource_id=job_id,
+                message="Use workflow command endpoints to change job status.",
+                requested_command="update",
+            ),
+        )
+    updates = payload.model_dump(exclude_unset=True, exclude={"expectedVersion", "status"})
+    existing_job = require_job_owner(job_id, db, current_user)
+    parse_relevant_fields = {"title", "description", "requirements", "responsibilities"}
+    needs_reparse = any(
+        field in updates and updates[field] != getattr(existing_job, field)
+        for field in parse_relevant_fields
     )
-    assert refreshed is not None
-    return serialize_job_posting(refreshed)
+    result = update_job_with_version(
+        db,
+        job_id=job_id,
+        owner_user_id=current_user.id,
+        expected_version=payload.expectedVersion,
+        updates=updates,
+        operation="update",
+    )
+    if result.outcome != VersionedUpdateOutcome.SUCCESS:
+        db.rollback()
+        raise versioned_update_exception(
+            result,
+            resource_type="job",
+            resource_id=job_id,
+            expected_version=payload.expectedVersion,
+            not_found_detail="Job not found",
+            forbidden_detail="You do not have access to this job",
+            invalid_transition_message="This job transition is not allowed.",
+        )
+    if not isinstance(result.resource, models.JobPosting):
+        raise HTTPException(status_code=404, detail="Job not found")
+    if needs_reparse:
+        if is_job_parseable(result.resource):
+            result.resource.ai_parse_revision += 1
+            result.resource.ai_parse_status = "pending"
+            result.resource.ai_parse_error = None
+            result.resource.ai_parsed_profile = None
+            result.resource.ai_parsed_at = None
+            enqueue_job_description_parse_job(
+                db,
+                job=result.resource,
+                requester_user_id=current_user.id,
+            )
+        else:
+            result.resource.ai_parse_status = "not_started"
+            result.resource.ai_parsed_profile = None
+            result.resource.ai_parse_error = None
+            result.resource.ai_parsed_at = None
+    db.commit()
+    return serialize_job_posting(result.resource)
 
 
-@router.delete("/jobs/{job_id}")
+@router.post("/jobs/{job_id}/publish", response_model=schemas.JobPostingRead)
+def publish_hr_job(
+    job_id: int,
+    payload: schemas.JobCommandRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    return _run_hr_job_status_command(
+        db=db,
+        current_user=current_user,
+        job_id=job_id,
+        payload=payload,
+        command="publish",
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.post("/jobs/{job_id}/close", response_model=schemas.JobPostingRead)
+def close_hr_job(
+    job_id: int,
+    payload: schemas.JobCommandRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    return _run_hr_job_status_command(
+        db=db,
+        current_user=current_user,
+        job_id=job_id,
+        payload=payload,
+        command="close",
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.post("/jobs/{job_id}/reopen", response_model=schemas.JobPostingRead)
+def reopen_hr_job(
+    job_id: int,
+    payload: schemas.JobCommandRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    return _run_hr_job_status_command(
+        db=db,
+        current_user=current_user,
+        job_id=job_id,
+        payload=payload,
+        command="reopen",
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.post("/jobs/{job_id}/archive", response_model=schemas.JobPostingRead)
+def archive_hr_job(
+    job_id: int,
+    payload: schemas.JobCommandRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    return _run_hr_job_status_command(
+        db=db,
+        current_user=current_user,
+        job_id=job_id,
+        payload=payload,
+        command="archive",
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.post("/jobs/{job_id}/delete-draft", response_model=schemas.JobDeleteResult)
+def delete_draft_hr_job(
+    job_id: int,
+    payload: schemas.JobCommandRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    return _run_delete_draft_job_command(
+        db=db,
+        current_user=current_user,
+        job_id=job_id,
+        expected_version=payload.expectedVersion,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.delete("/jobs/{job_id}", response_model=schemas.JobDeleteResult)
 def delete_hr_job(
     job_id: int,
+    response: Response,
+    expected_version: int = Query(alias="expectedVersion", ge=1),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
-    job = require_job_owner(job_id, db, current_user)
-    db.delete(job)
-    db.commit()
-    return {"message": "Job deleted"}
+    replacement = f"POST /hr/jobs/{job_id}/delete-draft"
+    _mark_deprecated(response, replacement=replacement)
+    try:
+        return _run_delete_draft_job_command(
+            db=db,
+            current_user=current_user,
+            job_id=job_id,
+            expected_version=expected_version,
+            idempotency_key=idempotency_key,
+        )
+    except HTTPException as exc:
+        raise _with_deprecation_headers(exc, replacement=replacement) from exc
 
 
 @router.patch("/jobs/{job_id}/status", response_model=schemas.JobPostingRead)
 def update_hr_job_status(
     job_id: int,
     payload: schemas.JobPostingStatusUpdate,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
+    replacement = f"POST /hr/jobs/{job_id}/publish|close|reopen"
+    _mark_deprecated(response, replacement=replacement)
     job = require_job_owner(job_id, db, current_user)
-    job.status = payload.status
-    db.commit()
-    db.refresh(job)
-    refreshed = (
-        db.query(models.JobPosting)
-        .options(joinedload(models.JobPosting.company))
-        .filter(models.JobPosting.id == job.id)
-        .first()
-    )
-    assert refreshed is not None
-    return serialize_job_posting(refreshed)
+    if payload.status == "published":
+        command: JobCommand = "reopen" if job.status == "closed" else "publish"
+    elif payload.status == "closed":
+        command = "close"
+    else:
+        raise _with_deprecation_headers(
+            HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=invalid_state_transition_detail(
+                    resource_type="job",
+                    resource_id=job_id,
+                    message=(
+                        "Use publish, close, or reopen workflow commands for job status changes."
+                    ),
+                    current_status=job.status,
+                    requested_command="status_change",
+                ),
+            ),
+            replacement=replacement,
+        )
+    try:
+        return _run_hr_job_status_command(
+            db=db,
+            current_user=current_user,
+            job_id=job_id,
+            payload=schemas.JobCommandRequest(expectedVersion=payload.expectedVersion),
+            command=command,
+            idempotency_key=idempotency_key,
+        )
+    except HTTPException as exc:
+        raise _with_deprecation_headers(exc, replacement=replacement) from exc
 
 
 @router.get("/jobs/{job_id}/applications", response_model=list[schemas.HRApplicantSummaryRead])
@@ -253,6 +670,7 @@ def list_hr_job_applications(
             or application.candidate_user.email,
             "candidate_email": application.candidate_user.email,
             "status": application.status,
+            "version": application.version,
             "submitted_at": application.submitted_at,
             "attached_documents_count": len(application.attached_documents),
         }
@@ -286,6 +704,46 @@ def get_hr_application_detail(
     return serialize_job_application_detail(loaded, include_candidate=True)
 
 
+@router.post(
+    "/applications/{application_id}/advance",
+    response_model=schemas.HRJobApplicationDetailRead,
+)
+def advance_hr_application(
+    application_id: int,
+    payload: schemas.ApplicationAdvanceRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    return _run_hr_application_advance_command(
+        db=db,
+        current_user=current_user,
+        application_id=application_id,
+        payload=payload,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.post(
+    "/applications/{application_id}/reject",
+    response_model=schemas.HRJobApplicationDetailRead,
+)
+def reject_hr_application(
+    application_id: int,
+    payload: schemas.ApplicationRejectRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_role("hr", "admin")),
+):
+    return _run_hr_application_reject_command(
+        db=db,
+        current_user=current_user,
+        application_id=application_id,
+        payload=payload,
+        idempotency_key=idempotency_key,
+    )
+
+
 @router.patch(
     "/applications/{application_id}/status",
     response_model=schemas.HRJobApplicationDetailRead,
@@ -293,41 +751,67 @@ def get_hr_application_detail(
 def update_hr_application_status(
     application_id: int,
     payload: schemas.StatusUpdateRequest,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
+    replacement = f"POST /hr/applications/{application_id}/advance|reject"
+    _mark_deprecated(response, replacement=replacement)
     if payload.status == "withdrawn":
-        raise HTTPException(status_code=400, detail="HR cannot set status to withdrawn")
-    application = require_hr_job_application(application_id, db, current_user)
-    old_status = application.status
-    application.status = payload.status
-    db.add(
-        models.ApplicationStatusHistory(
-            job_application_id=application.id,
-            old_status=old_status,
-            new_status=payload.status,
-            changed_by_user_id=current_user.id,
-            note=payload.note,
-        )
-    )
-    db.commit()
-    loaded = (
-        db.query(models.JobApplication)
-        .options(
-            joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.candidate_user).joinedload(
-                models.User.candidate_profile
+        raise _with_deprecation_headers(
+            HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=invalid_state_transition_detail(
+                    resource_type="application",
+                    resource_id=application_id,
+                    message="HR cannot set status to withdrawn.",
+                    requested_command="status_change",
+                ),
             ),
-            joinedload(models.JobApplication.attached_documents).joinedload(
-                models.JobApplicationDocument.document
-            ),
-            joinedload(models.JobApplication.status_history),
+            replacement=replacement,
         )
-        .filter(models.JobApplication.id == application.id)
-        .first()
+    if payload.status == "rejected":
+        try:
+            return _run_hr_application_reject_command(
+                db=db,
+                current_user=current_user,
+                application_id=application_id,
+                payload=schemas.ApplicationRejectRequest(
+                    expectedVersion=payload.expectedVersion,
+                    reason=payload.note,
+                ),
+                idempotency_key=idempotency_key,
+            )
+        except HTTPException as exc:
+            raise _with_deprecation_headers(exc, replacement=replacement) from exc
+    if payload.status in APPLICATION_ADVANCE_TRANSITIONS:
+        try:
+            return _run_hr_application_advance_command(
+                db=db,
+                current_user=current_user,
+                application_id=application_id,
+                payload=schemas.ApplicationAdvanceRequest(
+                    expectedVersion=payload.expectedVersion,
+                    targetStage=payload.status,
+                    note=payload.note,
+                ),
+                idempotency_key=idempotency_key,
+            )
+        except HTTPException as exc:
+            raise _with_deprecation_headers(exc, replacement=replacement) from exc
+    raise _with_deprecation_headers(
+        HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=invalid_state_transition_detail(
+                resource_type="application",
+                resource_id=application_id,
+                message="Use advance or reject workflow commands for application status changes.",
+                requested_command="status_change",
+            ),
+        ),
+        replacement=replacement,
     )
-    assert loaded is not None
-    return serialize_job_application_detail(loaded, include_candidate=True)
 
 
 @router.get(
@@ -394,21 +878,24 @@ def get_hr_document_download_url(
 
 @router.post(
     "/jobs/{job_id}/applicants/extract-text",
-    response_model=schemas.BulkApplicantTextExtractionResponse,
+    response_model=schemas.BulkApplicantTextExtractionEnqueueResponse,
 )
 def extract_text_for_job_applicants(
     job_id: int,
+    response: Response,
     force: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
-    job = require_job_owner(job_id, db, current_user)
+    owned_job = require_job_owner(job_id, db, current_user)
     applications = (
         db.query(models.JobApplication)
         .options(
-            joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document),
+            joinedload(models.JobApplication.attached_documents).joinedload(
+                models.JobApplicationDocument.document
+            ),
         )
-        .filter(models.JobApplication.job_posting_id == job.id)
+        .filter(models.JobApplication.job_posting_id == owned_job.id)
         .all()
     )
 
@@ -418,33 +905,53 @@ def extract_text_for_job_applicants(
             if link.document_type == "CV" and link.document:
                 documents_by_id[link.document_id] = link.document
 
-    counts = {
-        "succeeded": 0,
-        "failed": 0,
-        "unsupported": 0,
-        "skipped_cached": 0,
-    }
+    queued = 0
+    skipped_cached = 0
     results = []
     for document in documents_by_id.values():
-        result = extract_document_text(db, document, force=force)
-        if result.skipped_cached:
-            counts["skipped_cached"] += 1
-        elif result.document_text.extraction_status in counts:
-            counts[result.document_text.extraction_status] += 1
-        results.append(document_text_payload(result.document_text, skipped_cached=result.skipped_cached))
+        existing = (
+            db.query(models.DocumentText)
+            .filter(models.DocumentText.document_id == document.id)
+            .first()
+        )
+        if existing and existing.extraction_status == "succeeded" and not force:
+            skipped_cached += 1
+            results.append(document_text_payload(existing, skipped_cached=True))
+            continue
+        processing_job = enqueue_document_text_extraction_job(
+            db,
+            document=document,
+            requester_user_id=current_user.id,
+            force=force,
+        )
+        queued += 1
+        results.append(processing_job_payload(processing_job))
+
+    db.commit()
+    for item in results:
+        if "job_type" in item:
+            queued_job = db.get(models.AsyncProcessingJob, item["id"])
+            if queued_job is not None:
+                item.update(processing_job_payload(queued_job))
+    if queued:
+        response.status_code = status.HTTP_202_ACCEPTED
 
     return {
-        "job_id": job.id,
+        "job_id": owned_job.id,
         "total_documents": len(documents_by_id),
-        **counts,
+        "queued": queued,
+        "skipped_cached": skipped_cached,
         "results": results,
     }
 
 
-@router.post("/jobs/{job_id}/parse", response_model=schemas.JobPostingRead)
+@router.post(
+    "/jobs/{job_id}/parse",
+    response_model=schemas.JobPostingProcessingResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
 def manual_reparse_hr_job(
     job_id: int,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
@@ -453,17 +960,27 @@ def manual_reparse_hr_job(
     if not is_job_parseable(job):
         raise HTTPException(
             status_code=400,
-            detail="Job is not parseable. It must have a title, description, and at least one requirement or responsibility."
+            detail=(
+                "Job is not parseable. It must have a title, description, "
+                "and at least one requirement or responsibility."
+            ),
         )
 
-    job.ai_parse_revision += 1
-    job.ai_parse_status = "pending"
-    job.ai_parse_error = None
+    if job.ai_parse_status not in {"pending", "processing"}:
+        job.ai_parse_revision += 1
+        job.ai_parse_status = "pending"
+        job.ai_parse_error = None
+        job.ai_parsed_profile = None
+        job.ai_parsed_at = None
 
+    processing_job = enqueue_job_description_parse_job(
+        db,
+        job=job,
+        requester_user_id=current_user.id,
+    )
     db.commit()
     db.refresh(job)
-
-    background_tasks.add_task(background_parse_job, job.id, job.ai_parse_revision)
+    db.refresh(processing_job)
 
     refreshed = (
         db.query(models.JobPosting)
@@ -474,15 +991,19 @@ def manual_reparse_hr_job(
     if refreshed is None:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    return serialize_job_posting(refreshed)
+    return {
+        "job": serialize_job_posting(refreshed),
+        "processing_job": processing_job_payload(processing_job),
+    }
 
 
-from app.services.cv_parser_task import background_parse_cv
-
-@router.post("/applications/{application_id}/parse-cv", response_model=schemas.HRJobApplicationDetailRead)
+@router.post(
+    "/applications/{application_id}/parse-cv",
+    response_model=schemas.HRJobApplicationProcessingResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
 def manual_reparse_hr_application_cv(
     application_id: int,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
@@ -499,31 +1020,34 @@ def manual_reparse_hr_application_cv(
     )
     if not attached:
         raise HTTPException(
-            status_code=400,
-            detail="No CV document is attached to this application."
+            status_code=400, detail="No CV document is attached to this application."
         )
 
-    # Avoid duplicate pending jobs
-    if application.ai_cv_parse_status in ("pending", "processing"):
-        # We allow it to just return success without double-queuing, or we can raise an error.
-        # Let's just return it as is.
-        pass
-    else:
+    if application.ai_cv_parse_status not in ("pending", "processing"):
         application.ai_cv_parse_revision += 1
         application.ai_cv_parse_status = "pending"
         application.ai_cv_parse_error = None
+        application.ai_cv_parsed_profile = None
+        application.ai_cv_parsed_at = None
 
-        db.commit()
-        db.refresh(application)
-
-        background_tasks.add_task(background_parse_cv, application.id, application.ai_cv_parse_revision)
+    processing_job = enqueue_cv_parse_job(
+        db,
+        application=application,
+        requester_user_id=current_user.id,
+    )
+    db.commit()
+    db.refresh(processing_job)
 
     loaded = (
         db.query(models.JobApplication)
         .options(
             joinedload(models.JobApplication.job_posting).joinedload(models.JobPosting.company),
-            joinedload(models.JobApplication.candidate_user).joinedload(models.User.candidate_profile),
-            joinedload(models.JobApplication.attached_documents).joinedload(models.JobApplicationDocument.document),
+            joinedload(models.JobApplication.candidate_user).joinedload(
+                models.User.candidate_profile
+            ),
+            joinedload(models.JobApplication.attached_documents).joinedload(
+                models.JobApplicationDocument.document
+            ),
             joinedload(models.JobApplication.status_history),
         )
         .filter(models.JobApplication.id == application.id)
@@ -532,15 +1056,19 @@ def manual_reparse_hr_application_cv(
     if loaded is None:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    return serialize_job_application_detail(loaded, include_candidate=True)
+    return {
+        "application": serialize_job_application_detail(loaded, include_candidate=True),
+        "processing_job": processing_job_payload(processing_job),
+    }
 
 
-from app.services.matching_task import background_match_applications
-
-@router.post("/jobs/{job_id}/rerank", response_model=schemas.JobRerankRunRead)
+@router.post(
+    "/jobs/{job_id}/rerank",
+    response_model=schemas.JobRerankRunProcessingResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
 def request_job_rerank(
     job_id: int,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("hr", "admin")),
 ):
@@ -549,19 +1077,50 @@ def request_job_rerank(
     if job.ai_parse_status != "completed" or not job.ai_parsed_profile:
         raise HTTPException(status_code=400, detail="Job must be parsed by AI before reranking.")
 
-    rerank_run = models.JobRerankRun(
-        job_posting_id=job.id,
-        created_by_user_id=current_user.id,
-        status="pending",
+    rerank_run = (
+        db.query(models.JobRerankRun)
+        .filter(
+            models.JobRerankRun.job_posting_id == job.id,
+            models.JobRerankRun.created_by_user_id == current_user.id,
+            models.JobRerankRun.status.in_(("pending", "processing")),
+        )
+        .order_by(models.JobRerankRun.created_at.desc())
+        .first()
     )
-    db.add(rerank_run)
+    if rerank_run is None:
+        rerank_run = models.JobRerankRun(
+            job_posting_id=job.id,
+            created_by_user_id=current_user.id,
+            status="pending",
+        )
+        db.add(rerank_run)
+        db.flush()
+
+    processing_job = (
+        db.query(models.AsyncProcessingJob)
+        .filter(
+            models.AsyncProcessingJob.job_type == JOB_TYPE_APPLICATION_RERANK,
+            models.AsyncProcessingJob.related_entity_type == "job_rerank_run",
+            models.AsyncProcessingJob.related_entity_id == str(rerank_run.id),
+            models.AsyncProcessingJob.status.in_(PROCESSING_ACTIVE_STATUSES),
+        )
+        .first()
+    )
+    if processing_job is None:
+        processing_job = enqueue_application_rerank_job(
+            db,
+            rerank_run=rerank_run,
+            requester_user_id=current_user.id,
+            job_parse_revision=job.ai_parse_revision,
+        )
     db.commit()
     db.refresh(rerank_run)
+    db.refresh(processing_job)
 
-    background_tasks.add_task(background_match_applications, rerank_run.id)
-
-    # Reload with empty app results for initial response
-    return rerank_run
+    return {
+        "rerank_run": rerank_run,
+        "processing_job": processing_job_payload(processing_job),
+    }
 
 
 @router.get("/jobs/{job_id}/reranks", response_model=list[schemas.JobRerankRunRead])
@@ -573,9 +1132,7 @@ def list_job_reranks(
     job = require_job_owner(job_id, db, current_user)
     runs = (
         db.query(models.JobRerankRun)
-        .options(
-            joinedload(models.JobRerankRun.application_results)
-        )
+        .options(joinedload(models.JobRerankRun.application_results))
         .filter(models.JobRerankRun.job_posting_id == job.id)
         .order_by(models.JobRerankRun.created_at.desc())
         .all()

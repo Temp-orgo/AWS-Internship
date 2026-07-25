@@ -1,3 +1,4 @@
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import create_engine
@@ -29,16 +30,25 @@ def get_sqlalchemy_database_url(database_url: str) -> str:
 
 
 database_url = get_sqlalchemy_database_url(settings.DATABASE_URL)
-connect_args = {}
+connect_args: dict[str, Any] = {}
+engine_kwargs: dict[str, Any] = {
+    "connect_args": connect_args,
+    "pool_pre_ping": True,
+}
 
 if database_url.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
+    engine_kwargs["connect_args"] = connect_args
+else:
+    engine_kwargs.update(
+        {
+            "pool_size": settings.DB_POOL_SIZE,
+            "max_overflow": settings.DB_MAX_OVERFLOW,
+            "pool_timeout": settings.DB_POOL_TIMEOUT_SECONDS,
+        }
+    )
 
-engine = create_engine(
-    database_url,
-    connect_args=connect_args,
-    pool_pre_ping=True,
-)
+engine = create_engine(database_url, **engine_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 

@@ -1,10 +1,11 @@
 import { ArrowLeft, FileUp, Paperclip, Send } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { getCandidateDocuments } from "../api/candidate";
-import { getErrorMessage } from "../api/client";
+import { getErrorMessage, normalizeMutationError } from "../api/client";
 import { uploadCandidateDocument } from "../api/documents";
+import { isIdempotencyReplay } from "../api/idempotency";
 import { applyToJob, getJob } from "../api/jobs";
 import { Alert } from "../components/Alert";
 import {
@@ -19,6 +20,7 @@ import {
   formatDate,
   formatDateTime
 } from "../components/candidate/CandidateUI";
+import { useIdempotencyKeys } from "../hooks/useIdempotencyKeys";
 
 export function CandidateApply() {
   const { jobId } = useParams();
@@ -35,6 +37,8 @@ export function CandidateApply() {
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadInputKey, setUploadInputKey] = useState(0);
+  const submitInFlightRef = useRef(false);
+  const { getKey, clearKey } = useIdempotencyKeys();
 
   useEffect(() => {
     async function loadData() {
@@ -66,6 +70,7 @@ export function CandidateApply() {
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (submitInFlightRef.current) return;
     if (isUploading) {
       setError("Wait for the CV upload to finish before applying.");
       return;
@@ -74,6 +79,9 @@ export function CandidateApply() {
       setError("Select or upload at least one document before applying.");
       return;
     }
+    const actionId = `apply:${jobId}`;
+    const idempotencyKey = getKey(actionId);
+    submitInFlightRef.current = true;
     setError("");
     setSuccess("");
     setIsSubmitting(true);
@@ -82,11 +90,22 @@ export function CandidateApply() {
         cover_letter_text: coverLetterText || null,
         candidate_note: candidateNote || null,
         document_ids: selectedDocumentIds
-      });
+      }, idempotencyKey);
+      clearKey(actionId);
+      if (isIdempotencyReplay(response)) {
+        setSuccess("Application submission retry completed.");
+      }
       navigate(`/candidate/job-applications/${response.data.id}`);
     } catch (err) {
-      setError(getErrorMessage(err));
+      const mutationError = normalizeMutationError(err);
+      if (mutationError.type !== "network") clearKey(actionId);
+      if (mutationError.type === "duplicate") {
+        setSuccess(mutationError.message);
+      } else {
+        setError(mutationError.message);
+      }
     } finally {
+      submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
   }

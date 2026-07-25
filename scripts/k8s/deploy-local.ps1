@@ -3,7 +3,8 @@ param(
   [switch]$RecreateCluster,
   [switch]$SkipCluster,
   [switch]$SkipImages,
-  [switch]$SkipObservability
+  [switch]$SkipObservability,
+  [switch]$IncludeAi
 )
 
 Set-StrictMode -Version Latest
@@ -115,29 +116,34 @@ Invoke-Checked "apply local secret" { kubectl apply --validate=false -f k8s\app\
 Invoke-Checked "apply app config" { kubectl apply --validate=false -f k8s\app\configmap.yaml }
 Invoke-Checked "apply local dependencies" { kubectl apply --validate=false -f k8s\app\dependencies.yaml }
 
-if (-not $SkipObservability) {
-  Require-Command helm
+Require-Command helm
 
-  Invoke-Checked "helm repo add ingress-nginx" { helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx }
-  Invoke-Checked "helm repo add metrics-server" { helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server }
+Invoke-Checked "helm repo add ingress-nginx" { helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx }
+Invoke-Checked "helm repo add metrics-server" { helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server }
+
+if (-not $SkipObservability) {
   Invoke-Checked "helm repo add prometheus-community" { helm repo add prometheus-community https://prometheus-community.github.io/helm-charts }
   Invoke-Checked "helm repo add grafana" { helm repo add grafana https://grafana.github.io/helm-charts }
-  Invoke-Checked "helm repo update" { helm repo update }
+}
 
-  Invoke-Checked "install ingress-nginx" {
-    helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx `
-      --namespace ingress-nginx `
-      --create-namespace `
-      --values k8s\platform\ingress-nginx-values.yaml `
-      --wait
-  }
+Invoke-Checked "helm repo update" { helm repo update }
 
-  Invoke-Checked "install metrics-server" {
-    helm upgrade --install metrics-server metrics-server/metrics-server `
-      --namespace kube-system `
-      --values k8s\platform\metrics-server-values.yaml `
-      --wait
-  }
+Invoke-Checked "install ingress-nginx" {
+  helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx `
+    --namespace ingress-nginx `
+    --create-namespace `
+    --values k8s\platform\ingress-nginx-values.yaml `
+    --wait
+}
+
+Invoke-Checked "install metrics-server" {
+  helm upgrade --install metrics-server metrics-server/metrics-server `
+    --namespace kube-system `
+    --values k8s\platform\metrics-server-values.yaml `
+    --wait
+}
+
+if (-not $SkipObservability) {
 
   Invoke-Checked "install kube-prometheus-stack" {
     helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack `
@@ -182,8 +188,16 @@ Invoke-Checked "wait for dynamodb-local" { kubectl wait --for=condition=availabl
 if (-not $SkipImages) {
   Invoke-Checked "build backend image" { docker build -t internship-api:local .\backend }
   Invoke-Checked "build chat image" { docker build -t internship-chat:local .\chat-service }
+  Invoke-Checked "build frontend image" { docker build -t internship-frontend:local .\frontend }
+  if ($IncludeAi) {
+    Invoke-Checked "build AI service image" { docker build -t internship-ai-service:local -f Dockerfile.ai-service . }
+  }
   Invoke-Checked "load backend image into kind" { & $kind load docker-image internship-api:local --name internship-local }
   Invoke-Checked "load chat image into kind" { & $kind load docker-image internship-chat:local --name internship-local }
+  Invoke-Checked "load frontend image into kind" { & $kind load docker-image internship-frontend:local --name internship-local }
+  if ($IncludeAi) {
+    Invoke-Checked "load AI service image into kind" { & $kind load docker-image internship-ai-service:local --name internship-local }
+  }
 }
 
 Invoke-Checked "delete old jobs" { kubectl delete job backend-migrate chat-init -n internship --ignore-not-found }
@@ -193,23 +207,43 @@ Invoke-Checked "wait for backend migration job" { kubectl wait --for=condition=c
 Invoke-Checked "wait for chat init job" { kubectl wait --for=condition=complete job/chat-init -n internship --timeout=180s }
 
 Invoke-Checked "apply backend deployment" { kubectl apply --validate=false -f k8s\app\backend.yaml }
+Invoke-Checked "apply frontend deployment" { kubectl apply --validate=false -f k8s\app\frontend.yaml }
 Invoke-Checked "apply chat deployment" { kubectl apply --validate=false -f k8s\app\chat.yaml }
+Invoke-Checked "apply outbox dispatcher deployment" { kubectl apply --validate=false -f k8s\app\backend-outbox-dispatcher.yaml }
+Invoke-Checked "apply processing worker deployment" { kubectl apply --validate=false -f k8s\app\backend-processing-worker.yaml }
+if ($IncludeAi) {
+  Invoke-Checked "apply AI service deployment" { kubectl apply --validate=false -f k8s\app\ai-service.yaml }
+}
 Invoke-Checked "apply autoscaling" { kubectl apply --validate=false -f k8s\app\autoscaling.yaml }
 Invoke-Checked "apply local ingress" { kubectl apply --validate=false -f k8s\app\ingress.local.yaml }
 
 if (-not $SkipImages) {
-  Invoke-Checked "restart app deployments for freshly loaded local images" { kubectl rollout restart deployment/backend deployment/chat-service -n internship }
+  Invoke-Checked "restart app deployments for freshly loaded local images" { kubectl rollout restart deployment/frontend deployment/backend deployment/chat-service deployment/backend-outbox-dispatcher deployment/backend-processing-worker -n internship }
+  if ($IncludeAi) {
+    Invoke-Checked "restart AI service deployment for freshly loaded local image" { kubectl rollout restart deployment/ai-service -n internship }
+  }
 }
 
+Invoke-Checked "rollout frontend" { kubectl rollout status deployment/frontend -n internship --timeout=180s }
 Invoke-Checked "rollout backend" { kubectl rollout status deployment/backend -n internship --timeout=180s }
 Invoke-Checked "rollout chat-service" { kubectl rollout status deployment/chat-service -n internship --timeout=180s }
+Invoke-Checked "rollout backend-outbox-dispatcher" { kubectl rollout status deployment/backend-outbox-dispatcher -n internship --timeout=180s }
+Invoke-Checked "rollout backend-processing-worker" { kubectl rollout status deployment/backend-processing-worker -n internship --timeout=180s }
+if ($IncludeAi) {
+  Invoke-Checked "rollout AI service" { kubectl rollout status deployment/ai-service -n internship --timeout=600s }
+}
 Invoke-Checked "show internship resources" { kubectl get pods,svc,ingress,hpa,pdb -n internship }
 
 Write-Host ""
 Write-Host "Health checks:"
+Write-Host "  Invoke-RestMethod -Headers @{ Host = 'app.internship.localhost' } http://127.0.0.1:8080/"
 Write-Host "  kubectl port-forward service/backend 8001:8000 -n internship"
 Write-Host "  Invoke-RestMethod http://127.0.0.1:8001/health/ready"
 Write-Host "  kubectl port-forward service/chat-service 3002:3000 -n internship"
 Write-Host "  Invoke-RestMethod http://127.0.0.1:3002/health/ready"
 Write-Host "  Invoke-RestMethod -Headers @{ Host = 'api.internship.localhost' } http://127.0.0.1:8080/health/ready"
 Write-Host "  Invoke-RestMethod -Headers @{ Host = 'chat.internship.localhost' } http://127.0.0.1:8080/health/ready"
+if ($IncludeAi) {
+  Write-Host "  kubectl port-forward service/ai-service 8010:8010 -n internship"
+  Write-Host "  Invoke-RestMethod http://127.0.0.1:8010/health"
+}

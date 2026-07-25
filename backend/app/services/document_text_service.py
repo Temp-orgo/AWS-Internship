@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from app.db import models
 from app.services.storage_service import StorageService
 
-
 PARSER_NAME = "pypdf"
 UNSUPPORTED_PARSER_NAME = "unsupported"
 PARSER_VERSION_FALLBACK = "unknown"
@@ -21,6 +20,18 @@ MAX_BLOCK_CHARS = 1200
 class ExtractionResult:
     document_text: models.DocumentText
     skipped_cached: bool
+
+
+@dataclass
+class DocumentTextData:
+    status: str
+    parser_name: str
+    parser_version: str
+    raw_text: str | None = None
+    blocks_json: list[dict] | None = None
+    semantic_groups_json: list[dict] | None = None
+    text_hash: str | None = None
+    error_message: str | None = None
 
 
 def document_text_payload(
@@ -61,9 +72,7 @@ def get_or_create_document_text(
     parser_name: str = PARSER_NAME,
 ) -> models.DocumentText:
     existing = (
-        db.query(models.DocumentText)
-        .filter(models.DocumentText.document_id == document.id)
-        .first()
+        db.query(models.DocumentText).filter(models.DocumentText.document_id == document.id).first()
     )
     if existing:
         return existing
@@ -89,67 +98,84 @@ def extract_document_text(
     if document_text.extraction_status == "succeeded" and not force:
         return ExtractionResult(document_text=document_text, skipped_cached=True)
 
-    extension = Path(document.file_name).suffix.lower()
+    data = build_document_text_data(file_name=document.file_name, s3_key=document.s3_key)
+    apply_document_text_data(document_text, data)
+    db.commit()
+    db.refresh(document_text)
+    return ExtractionResult(document_text=document_text, skipped_cached=False)
+
+
+def build_document_text_data(*, file_name: str, s3_key: str) -> DocumentTextData:
+    extension = Path(file_name).suffix.lower()
     if extension != ".pdf":
-        _set_result(
-            document_text,
+        return DocumentTextData(
             status="unsupported",
             parser_name=UNSUPPORTED_PARSER_NAME,
             parser_version="phase1-pdf-only",
             error_message="Only PDF CV text extraction is supported in this phase.",
         )
-        db.commit()
-        db.refresh(document_text)
-        return ExtractionResult(document_text=document_text, skipped_cached=False)
 
     try:
-        file_bytes = StorageService().read_file_bytes(document.s3_key)
+        file_bytes = StorageService().read_file_bytes(s3_key)
         text_hash = hashlib.sha256(file_bytes).hexdigest()
         pages = extract_pdf_pages(file_bytes)
         raw_text = normalize_raw_text(
             "\n\n".join(page["text"] for page in pages if page["text"].strip())
         )
         if not raw_text:
-            _set_result(
-                document_text,
+            return DocumentTextData(
                 status="failed",
                 parser_name=PARSER_NAME,
                 parser_version=get_parser_version(),
                 text_hash=text_hash,
-                error_message="PDF parser returned no text. The file may be scanned or image-based.",
+                error_message=(
+                    "PDF parser returned no text. The file may be scanned or image-based."
+                ),
             )
-        else:
-            blocks = build_blocks_from_pages(pages)
-            semantic_groups = build_semantic_groups(blocks)
-            _set_result(
-                document_text,
-                status="succeeded",
-                parser_name=PARSER_NAME,
-                parser_version=get_parser_version(),
-                raw_text=raw_text,
-                blocks_json=blocks,
-                semantic_groups_json=semantic_groups,
-                text_hash=text_hash,
-            )
+        blocks = build_blocks_from_pages(pages)
+        semantic_groups = build_semantic_groups(blocks)
+        return DocumentTextData(
+            status="succeeded",
+            parser_name=PARSER_NAME,
+            parser_version=get_parser_version(),
+            raw_text=raw_text,
+            blocks_json=blocks,
+            semantic_groups_json=semantic_groups,
+            text_hash=text_hash,
+        )
     except Exception as exc:
-        _set_result(
-            document_text,
+        return DocumentTextData(
             status="failed",
             parser_name=PARSER_NAME,
             parser_version=get_parser_version(),
             error_message=str(exc)[:2000],
         )
 
-    db.commit()
-    db.refresh(document_text)
-    return ExtractionResult(document_text=document_text, skipped_cached=False)
+
+def apply_document_text_data(
+    document_text: models.DocumentText,
+    data: DocumentTextData,
+) -> None:
+    _set_result(
+        document_text,
+        status=data.status,
+        parser_name=data.parser_name,
+        parser_version=data.parser_version,
+        raw_text=data.raw_text,
+        blocks_json=data.blocks_json,
+        semantic_groups_json=data.semantic_groups_json,
+        text_hash=data.text_hash,
+        error_message=data.error_message,
+    )
 
 
 def extract_pdf_pages(file_bytes: bytes) -> list[dict]:
     try:
         from pypdf import PdfReader
     except ImportError as exc:
-        raise RuntimeError("pypdf is not installed. Install backend requirements before extracting PDF text.") from exc
+        raise RuntimeError(
+            "pypdf is not installed. Install backend requirements before extracting PDF text."
+        ) from exc
 
     reader = PdfReader(BytesIO(file_bytes))
     pages: list[dict] = []
@@ -181,7 +207,11 @@ def build_blocks_from_pages(pages: list[dict]) -> list[dict]:
         pending: list[str] = []
         pending_method = "paragraph"
 
-        def flush() -> None:
+        def flush(
+            current_heading: str | None,
+            current_source_page,
+            current_method: str,
+        ) -> None:
             nonlocal block_index, pending, pending_method
             text = normalize_raw_text(" ".join(pending))
             pending = []
@@ -191,38 +221,38 @@ def build_blocks_from_pages(pages: list[dict]) -> list[dict]:
                 blocks.append(
                     {
                         "block_id": f"b{block_index + 1}",
-                        "heading": heading,
+                        "heading": current_heading,
                         "text": chunk,
                         "order_index": block_index,
-                        "source_page": source_page,
-                        "confidence": 0.72 if heading else 0.58,
-                        "method": pending_method,
+                        "source_page": current_source_page,
+                        "confidence": 0.72 if current_heading else 0.58,
+                        "method": current_method,
                     }
                 )
                 block_index += 1
 
         for line in lines:
             if not line:
-                flush()
+                flush(heading, source_page, pending_method)
                 pending_method = "paragraph"
                 continue
             if _looks_like_heading(line):
-                flush()
+                flush(heading, source_page, pending_method)
                 heading = line
                 pending_method = "paragraph"
                 continue
 
             is_bullet = _looks_like_bullet(line)
             if is_bullet and pending and pending_method != "bullet_group":
-                flush()
+                flush(heading, source_page, pending_method)
             if not is_bullet and pending_method == "bullet_group":
-                flush()
+                flush(heading, source_page, pending_method)
                 pending_method = "paragraph"
             if is_bullet:
                 pending_method = "bullet_group"
             pending.append(_strip_bullet_marker(line))
 
-        flush()
+        flush(heading, source_page, pending_method)
 
     if not blocks:
         raw_text = normalize_raw_text("\n\n".join(page.get("text", "") for page in pages))
@@ -275,15 +305,47 @@ def classify_block(block: dict) -> str:
     text = f"{block.get('heading') or ''} {block.get('text') or ''}".lower()
     order_index = block.get("order_index") or 0
 
-    if order_index <= 1 and _has_any(text, ["summary", "profile", "objective", "about", "contact", "email", "phone"]):
+    if order_index <= 1 and _has_any(
+        text, ["summary", "profile", "objective", "about", "contact", "email", "phone"]
+    ):
         return "candidate_overview"
-    if _has_any(text, ["experience", "intern", "project", "built", "developed", "implemented", "led", "worked", "research"]):
+    if _has_any(
+        text,
+        [
+            "experience",
+            "intern",
+            "project",
+            "built",
+            "developed",
+            "implemented",
+            "led",
+            "worked",
+            "research",
+        ],
+    ):
         return "work_or_project_evidence"
-    if _has_any(text, ["education", "university", "college", "degree", "major", "gpa", "coursework", "training"]):
+    if _has_any(
+        text,
+        ["education", "university", "college", "degree", "major", "gpa", "coursework", "training"],
+    ):
         return "education_training"
-    if _has_any(text, ["skills", "technologies", "tools", "framework", "programming", "database", "cloud"]):
+    if _has_any(
+        text, ["skills", "technologies", "tools", "framework", "programming", "database", "cloud"]
+    ):
         return "capability_evidence"
-    if _has_any(text, ["certification", "certificate", "award", "language", "github", "linkedin", "portfolio", "volunteer"]):
+    if _has_any(
+        text,
+        [
+            "certification",
+            "certificate",
+            "award",
+            "language",
+            "github",
+            "linkedin",
+            "portfolio",
+            "volunteer",
+        ],
+    ):
         return "additional_signals"
     return "unknown_or_general"
 

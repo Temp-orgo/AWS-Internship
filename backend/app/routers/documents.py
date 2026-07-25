@@ -2,13 +2,27 @@ import logging
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from app.db import models, schemas
 from app.db.database import get_db
 from app.dependencies import require_application_owner, require_role
-from app.services.document_text_service import document_text_payload, extract_document_text
+from app.services.document_text_service import document_text_payload
+from app.services.processing_jobs import (
+    enqueue_document_text_extraction_job,
+    processing_job_payload,
+)
 from app.services.s3_service import generate_presigned_url, put_bytes_to_s3
 from app.services.storage_service import StorageService
 
@@ -73,7 +87,10 @@ def get_document_for_text_access(
     if current_user.role == "hr":
         link = (
             db.query(models.JobApplicationDocument)
-            .join(models.JobApplication, models.JobApplicationDocument.job_application_id == models.JobApplication.id)
+            .join(
+                models.JobApplication,
+                models.JobApplicationDocument.job_application_id == models.JobApplication.id,
+            )
             .join(models.JobPosting, models.JobApplication.job_posting_id == models.JobPosting.id)
             .join(models.Company, models.JobPosting.company_id == models.Company.id)
             .filter(
@@ -331,19 +348,40 @@ def get_document_download_url(
         raise HTTPException(status_code=500, detail="Unable to generate download URL") from exc
 
 
-@router.post("/documents/{document_id}/extract-text", response_model=schemas.DocumentTextExtractResponse)
+@router.post(
+    "/documents/{document_id}/extract-text",
+    response_model=schemas.DocumentTextExtractResponse | schemas.ProcessingJobRead,
+)
 def extract_document_text_endpoint(
     document_id: int,
+    response: Response,
     force: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(require_role("candidate", "hr", "admin")),
 ):
     document = get_document_for_text_access(db, document_id, current_user)
-    result = extract_document_text(db, document, force=force)
-    return document_text_payload(result.document_text, skipped_cached=result.skipped_cached)
+    existing = (
+        db.query(models.DocumentText).filter(models.DocumentText.document_id == document.id).first()
+    )
+    if existing and existing.extraction_status == "succeeded" and not force:
+        return document_text_payload(existing, skipped_cached=True)
+
+    job = enqueue_document_text_extraction_job(
+        db,
+        document=document,
+        requester_user_id=current_user.id,
+        force=force,
+    )
+    db.commit()
+    db.refresh(job)
+    response.status_code = status.HTTP_202_ACCEPTED
+    return processing_job_payload(job)
 
 
-@router.get("/documents/{document_id}/extracted-text-status", response_model=schemas.DocumentTextStatusResponse)
+@router.get(
+    "/documents/{document_id}/extracted-text-status",
+    response_model=schemas.DocumentTextStatusResponse,
+)
 def get_extracted_text_status(
     document_id: int,
     db: Session = Depends(get_db),
@@ -351,9 +389,7 @@ def get_extracted_text_status(
 ):
     get_document_for_text_access(db, document_id, current_user)
     document_text = (
-        db.query(models.DocumentText)
-        .filter(models.DocumentText.document_id == document_id)
-        .first()
+        db.query(models.DocumentText).filter(models.DocumentText.document_id == document_id).first()
     )
     if not document_text:
         raise HTTPException(status_code=404, detail="Document text has not been extracted")
@@ -368,9 +404,7 @@ def get_extracted_text(
 ):
     get_document_for_text_access(db, document_id, current_user)
     document_text = (
-        db.query(models.DocumentText)
-        .filter(models.DocumentText.document_id == document_id)
-        .first()
+        db.query(models.DocumentText).filter(models.DocumentText.document_id == document_id).first()
     )
     if not document_text:
         raise HTTPException(status_code=404, detail="Document text has not been extracted")

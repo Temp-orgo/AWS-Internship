@@ -5,6 +5,7 @@ recreate_cluster=false
 skip_cluster=false
 skip_images=false
 skip_observability=false
+include_ai=false
 
 for arg in "$@"; do
   case "$arg" in
@@ -20,6 +21,9 @@ for arg in "$@"; do
     --skip-observability)
       skip_observability=true
       ;;
+    --include-ai)
+      include_ai=true
+      ;;
     -h|--help)
       cat <<'USAGE'
 Usage: scripts/k8s/deploy-local.sh [options]
@@ -29,6 +33,7 @@ Options:
   --skip-cluster         Do not create/switch the kind cluster.
   --skip-images          Do not build/load local Docker images.
   --skip-observability   Skip Helm observability installs.
+  --include-ai           Build, load, and deploy the AI service. Requires models in the ai-models PVC.
   -h, --help             Show this help.
 USAGE
       exit 0
@@ -132,25 +137,30 @@ kubectl apply --validate=false -f k8s/app/secret.local.yaml
 kubectl apply --validate=false -f k8s/app/configmap.yaml
 kubectl apply --validate=false -f k8s/app/dependencies.yaml
 
-if [[ "$skip_observability" == false ]]; then
-  require_command helm
+require_command helm
 
-  helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
-  helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server
+helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server
+
+if [[ "$skip_observability" == false ]]; then
   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
   helm repo add grafana https://grafana.github.io/helm-charts
-  helm repo update
+fi
 
-  helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
-    --namespace ingress-nginx \
-    --create-namespace \
-    --values k8s/platform/ingress-nginx-values.yaml \
-    --wait
+helm repo update
 
-  helm upgrade --install metrics-server metrics-server/metrics-server \
-    --namespace kube-system \
-    --values k8s/platform/metrics-server-values.yaml \
-    --wait
+helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+  --namespace ingress-nginx \
+  --create-namespace \
+  --values k8s/platform/ingress-nginx-values.yaml \
+  --wait
+
+helm upgrade --install metrics-server metrics-server/metrics-server \
+  --namespace kube-system \
+  --values k8s/platform/metrics-server-values.yaml \
+  --wait
+
+if [[ "$skip_observability" == false ]]; then
 
   helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
     --namespace monitoring \
@@ -187,8 +197,16 @@ kubectl wait --for=condition=available deployment/dynamodb-local -n internship -
 if [[ "$skip_images" == false ]]; then
   docker build -t internship-api:local ./backend
   docker build -t internship-chat:local ./chat-service
+  docker build -t internship-frontend:local ./frontend
+  if [[ "$include_ai" == true ]]; then
+    docker build -t internship-ai-service:local -f Dockerfile.ai-service .
+  fi
   kind load docker-image internship-api:local --name internship-local
   kind load docker-image internship-chat:local --name internship-local
+  kind load docker-image internship-frontend:local --name internship-local
+  if [[ "$include_ai" == true ]]; then
+    kind load docker-image internship-ai-service:local --name internship-local
+  fi
 fi
 
 kubectl delete job backend-migrate chat-init -n internship --ignore-not-found
@@ -198,23 +216,40 @@ kubectl wait --for=condition=complete job/backend-migrate -n internship --timeou
 kubectl wait --for=condition=complete job/chat-init -n internship --timeout=180s
 
 kubectl apply --validate=false -f k8s/app/backend.yaml
+kubectl apply --validate=false -f k8s/app/frontend.yaml
 kubectl apply --validate=false -f k8s/app/chat.yaml
+kubectl apply --validate=false -f k8s/app/backend-outbox-dispatcher.yaml
+kubectl apply --validate=false -f k8s/app/backend-processing-worker.yaml
+if [[ "$include_ai" == true ]]; then
+  kubectl apply --validate=false -f k8s/app/ai-service.yaml
+fi
 kubectl apply --validate=false -f k8s/app/autoscaling.yaml
 kubectl apply --validate=false -f k8s/app/ingress.local.yaml
 
 if [[ "$skip_images" == false ]]; then
-  kubectl rollout restart deployment/backend deployment/chat-service -n internship
+  kubectl rollout restart deployment/frontend deployment/backend deployment/chat-service deployment/backend-outbox-dispatcher deployment/backend-processing-worker -n internship
+  if [[ "$include_ai" == true ]]; then
+    kubectl rollout restart deployment/ai-service -n internship
+  fi
 fi
 
+kubectl rollout status deployment/frontend -n internship --timeout=180s
 kubectl rollout status deployment/backend -n internship --timeout=180s
 kubectl rollout status deployment/chat-service -n internship --timeout=180s
+kubectl rollout status deployment/backend-outbox-dispatcher -n internship --timeout=180s
+kubectl rollout status deployment/backend-processing-worker -n internship --timeout=180s
+if [[ "$include_ai" == true ]]; then
+  kubectl rollout status deployment/ai-service -n internship --timeout=600s
+fi
 kubectl get pods,svc,ingress,hpa,pdb -n internship
 
 cat <<'NEXT_STEPS'
 
 Health checks:
+  curl --noproxy '*' -H 'Host: app.internship.localhost' http://127.0.0.1:8080/
   curl --noproxy '*' http://api.internship.localhost:8080/health/ready
   curl --noproxy '*' http://chat.internship.localhost:8080/health/ready
+  kubectl port-forward service/ai-service 8010:8010 -n internship   # only when --include-ai was used
 
 Grafana:
   kubectl port-forward service/kube-prometheus-stack-grafana 3001:80 -n monitoring

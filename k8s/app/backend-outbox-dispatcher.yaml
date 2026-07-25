@@ -1,0 +1,126 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-outbox-dispatcher
+  namespace: internship
+  labels:
+    app: backend-outbox-dispatcher
+    app.kubernetes.io/name: backend-outbox-dispatcher
+    app.kubernetes.io/part-of: internship-platform
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: backend-outbox-dispatcher
+
+  template:
+    metadata:
+      labels:
+        app: backend-outbox-dispatcher
+        app.kubernetes.io/name: backend-outbox-dispatcher
+        app.kubernetes.io/part-of: internship-platform
+
+    spec:
+      serviceAccountName: internship-app
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+
+      containers:
+        - name: outbox-dispatcher
+          image: internship-api:local
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - python
+            - -m
+            - app.workers.outbox_dispatcher
+
+          ports:
+            - name: metrics
+              containerPort: 9101
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+          envFrom:
+            - configMapRef:
+                name: internship-config
+
+            - secretRef:
+                name: internship-secrets
+
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: internship-outbox-dispatcher
+            - name: OUTBOX_WORKER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+          startupProbe:
+            tcpSocket:
+              port: metrics
+            failureThreshold: 30
+            periodSeconds: 2
+            timeoutSeconds: 3
+
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 6
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-outbox-dispatcher
+  namespace: internship
+  labels:
+    app: backend-outbox-dispatcher
+    app.kubernetes.io/name: backend-outbox-dispatcher
+    app.kubernetes.io/part-of: internship-platform
+
+spec:
+  selector:
+    app: backend-outbox-dispatcher
+
+  ports:
+    - name: metrics
+      port: 9101
+      targetPort: metrics

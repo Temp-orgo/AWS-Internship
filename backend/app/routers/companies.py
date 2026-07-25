@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import models, schemas
+from app.db.conflicts import raise_integrity_conflict
 from app.db.database import get_db
 from app.dependencies import require_company_owner_or_member, require_role
 
@@ -18,11 +20,23 @@ def create_company(
         db.query(models.Company).filter(models.Company.owner_user_id == current_user.id).first()
     )
     if existing:
-        raise HTTPException(status_code=400, detail="You already have a company profile")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You already have a company profile",
+        )
 
     company = models.Company(owner_user_id=current_user.id, **payload.model_dump())
     db.add(company)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        raise_integrity_conflict(
+            db,
+            exc,
+            detail="You already have a company profile",
+            entity_type="company",
+            operation="create",
+        )
     db.refresh(company)
     return company
 

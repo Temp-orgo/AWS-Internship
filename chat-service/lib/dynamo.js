@@ -12,6 +12,7 @@ import {
   GetCommand,
   PutCommand,
   ScanCommand,
+  UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import "./env.js";
 
@@ -129,9 +130,26 @@ export async function getItem(TableName, _id) {
   return result.Item || null;
 }
 
-export async function putItem(TableName, Item) {
-  await dynamo.send(new PutCommand({ TableName, Item }));
+export function isConditionalCheckFailed(error) {
+  return error?.name === "ConditionalCheckFailedException";
+}
+
+export async function putItem(TableName, Item, options = {}) {
+  await dynamo.send(new PutCommand({ TableName, Item, ...options }));
   return Item;
+}
+
+export async function updateItem(TableName, _id, update, options = {}) {
+  const result = await dynamo.send(
+    new UpdateCommand({
+      TableName,
+      Key: { _id: String(_id) },
+      ReturnValues: "ALL_NEW",
+      ...update,
+      ...options,
+    }),
+  );
+  return result.Attributes || null;
 }
 
 export async function deleteItem(TableName, _id) {

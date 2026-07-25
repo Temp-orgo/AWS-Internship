@@ -6,9 +6,9 @@ Create Date: 2026-07-22
 
 """
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 revision = "0005_ai_parse_status"
 down_revision = "0004_document_texts"
@@ -17,11 +17,21 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("job_postings", sa.Column("ai_parse_status", sa.String(length=50), server_default="not_started", nullable=False))
+    op.add_column(
+        "job_postings",
+        sa.Column(
+            "ai_parse_status", sa.String(length=50), server_default="not_started", nullable=False
+        ),
+    )
     op.add_column("job_postings", sa.Column("ai_parsed_profile", sa.JSON(), nullable=True))
     op.add_column("job_postings", sa.Column("ai_parse_error", sa.Text(), nullable=True))
-    op.add_column("job_postings", sa.Column("ai_parsed_at", sa.DateTime(timezone=True), nullable=True))
-    op.add_column("job_postings", sa.Column("ai_parse_revision", sa.Integer(), server_default="0", nullable=False))
+    op.add_column(
+        "job_postings", sa.Column("ai_parsed_at", sa.DateTime(timezone=True), nullable=True)
+    )
+    op.add_column(
+        "job_postings",
+        sa.Column("ai_parse_revision", sa.Integer(), server_default="0", nullable=False),
+    )
 
 
 def downgrade() -> None:

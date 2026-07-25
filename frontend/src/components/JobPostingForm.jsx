@@ -17,7 +17,13 @@ const emptyForm = {
   status: "draft"
 };
 
-export function JobPostingForm({ initialValues, isLoading, submitLabel, onSubmit }) {
+export function JobPostingForm({
+  initialValues,
+  isLoading,
+  showStatus = true,
+  submitLabel,
+  onSubmit
+}) {
   const [form, setForm] = useState(emptyForm);
 
   useEffect(() => {
@@ -43,15 +49,22 @@ export function JobPostingForm({ initialValues, isLoading, submitLabel, onSubmit
 
   function handleSubmit(event) {
     event.preventDefault();
-    onSubmit({
-      ...form,
+    const payload = {
+      title: form.title,
+      description: form.description,
       requirements: form.requirements || null,
       responsibilities: form.responsibilities || null,
       location: form.location || null,
+      employment_type: form.employment_type,
+      work_mode: form.work_mode,
       salary_min: form.salary_min === "" ? null : Number(form.salary_min),
       salary_max: form.salary_max === "" ? null : Number(form.salary_max),
       deadline: form.deadline || null
-    });
+    };
+    if (showStatus) {
+      payload.status = form.status;
+    }
+    onSubmit(payload);
   }
 
   return (
@@ -165,18 +178,20 @@ export function JobPostingForm({ initialValues, isLoading, submitLabel, onSubmit
             className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
           />
         </label>
-        <label className="block">
-          <span className="text-sm font-medium text-zinc-700">Status</span>
-          <select
-            value={form.status}
-            onChange={(event) => updateField("status", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
-          >
-            {JOB_POSTING_STATUSES.map((value) => (
-              <option key={value} value={value}>{value}</option>
-            ))}
-          </select>
-        </label>
+        {showStatus && (
+          <label className="block">
+            <span className="text-sm font-medium text-zinc-700">Status</span>
+            <select
+              value={form.status}
+              onChange={(event) => updateField("status", event.target.value)}
+              className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            >
+              {JOB_POSTING_STATUSES.map((value) => (
+                <option key={value} value={value}>{value}</option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       <button

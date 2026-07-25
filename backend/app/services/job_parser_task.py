@@ -1,11 +1,12 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from app.db.database import SessionLocal
 from app.db import models
-from app.services.job_parser_client import parse_job_description, AIJobParserError
+from app.db.database import SessionLocal
+from app.services.job_parser_client import AIJobParserError, parse_job_description
 
 logger = logging.getLogger(__name__)
+
 
 def is_job_parseable(job: models.JobPosting) -> bool:
     """Helper to determine if a job has enough meaningful content to parse."""
@@ -39,7 +40,12 @@ async def background_parse_job(job_id: int, expected_revision: int) -> None:
             return
 
         if job.ai_parse_revision != expected_revision:
-            logger.info(f"Job {job_id} revision changed ({job.ai_parse_revision} != {expected_revision}). Skipping parse.")
+            logger.info(
+                "Job %s revision changed (%s != %s). Skipping parse.",
+                job_id,
+                job.ai_parse_revision,
+                expected_revision,
+            )
             return
 
         # 2. Mark processing
@@ -58,7 +64,7 @@ async def background_parse_job(job_id: int, expected_revision: int) -> None:
             "salary_min": job.salary_min,
             "salary_max": job.salary_max,
             "deadline": job.deadline.isoformat() if job.deadline else None,
-            "status": "draft"  # The parser schema expects this, even if irrelevant
+            "status": "draft",  # The parser schema expects this, even if irrelevant
         }
     except Exception as e:
         logger.error(f"Error reading job {job_id} for parsing: {e}")
@@ -95,7 +101,7 @@ async def background_parse_job(job_id: int, expected_revision: int) -> None:
         elif parsed_profile:
             job.ai_parse_status = "completed"
             job.ai_parsed_profile = parsed_profile
-            job.ai_parsed_at = datetime.now(timezone.utc)
+            job.ai_parsed_at = datetime.now(UTC)
 
         db_save.commit()
     except Exception as e:

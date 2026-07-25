@@ -1,0 +1,126 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-processing-worker
+  namespace: internship
+  labels:
+    app: backend-processing-worker
+    app.kubernetes.io/name: backend-processing-worker
+    app.kubernetes.io/part-of: internship-platform
+
+spec:
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: backend-processing-worker
+
+  template:
+    metadata:
+      labels:
+        app: backend-processing-worker
+        app.kubernetes.io/name: backend-processing-worker
+        app.kubernetes.io/part-of: internship-platform
+
+    spec:
+      serviceAccountName: internship-app
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 120
+
+      containers:
+        - name: processing-worker
+          image: internship-api:local
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - python
+            - -m
+            - app.workers.processing_worker
+
+          ports:
+            - name: metrics
+              containerPort: 9102
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+          envFrom:
+            - configMapRef:
+                name: internship-config
+
+            - secretRef:
+                name: internship-secrets
+
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: internship-processing-worker
+            - name: PROCESSING_WORKER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+
+          startupProbe:
+            tcpSocket:
+              port: metrics
+            failureThreshold: 30
+            periodSeconds: 2
+            timeoutSeconds: 3
+
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 6
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1024Mi
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-processing-worker
+  namespace: internship
+  labels:
+    app: backend-processing-worker
+    app.kubernetes.io/name: backend-processing-worker
+    app.kubernetes.io/part-of: internship-platform
+
+spec:
+  selector:
+    app: backend-processing-worker
+
+  ports:
+    - name: metrics
+      port: 9102
+      targetPort: metrics

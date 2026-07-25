@@ -9,11 +9,9 @@ RUN apt-get update \
 
 COPY package*.json ./
 
-RUN npm install --omit=dev
+RUN npm ci --omit=dev --no-audit --no-fund
 
-COPY . .
-
-RUN chown -R node:node /app
+COPY --chown=node:node . .
 
 ENV NODE_ENV=production
 ENV PORT=3000

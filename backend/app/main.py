@@ -2,7 +2,9 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
@@ -10,7 +12,18 @@ from app.core.config import get_settings
 from app.core.logging_config import setup_logging
 from app.db.database import Base, engine
 from app.dependencies import get_db
-from app.routers import ai, applications, auth, candidate, companies, dashboard, documents, hr, jobs
+from app.routers import (
+    ai,
+    applications,
+    auth,
+    candidate,
+    companies,
+    dashboard,
+    documents,
+    hr,
+    jobs,
+    processing_jobs,
+)
 
 setup_logging()
 settings = get_settings()
@@ -85,6 +98,11 @@ def readiness(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 app.include_router(auth.router)
 app.include_router(applications.router)
 app.include_router(documents.router)
@@ -94,3 +112,4 @@ app.include_router(candidate.router)
 app.include_router(companies.router)
 app.include_router(jobs.router)
 app.include_router(hr.router)
+app.include_router(processing_jobs.router)
