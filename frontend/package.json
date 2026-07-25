@@ -31,7 +31,7 @@
   "devDependencies": {
     "@types/three": "0.185.1",
     "@vitejs/plugin-react": "4.3.4",
-    "autoprefixer": "10.4.20",
+    "autoprefixer": "10.5.4",
     "postcss": "8.5.15",
     "tailwindcss": "3.4.17",
     "vite": "6.4.3"
