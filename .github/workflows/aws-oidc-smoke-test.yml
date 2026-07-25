@@ -1,0 +1,96 @@
+name: AWS OIDC Smoke Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  test-aws-access:
+    name: Test AWS and ECR access
+    runs-on: ubuntu-latest
+
+    # Bắt buộc vì IAM Trust Policy đang dùng:
+    # repo:...:environment:production
+    environment: production
+
+    steps:
+      - name: Show expected configuration
+        run: |
+          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Ref: $GITHUB_REF"
+          echo "AWS region: ${{ vars.AWS_REGION }}"
+          echo "Backend ECR: ${{ vars.ECR_REPOSITORY_BACKEND }}"
+          echo "Chat ECR: ${{ vars.ECR_REPOSITORY_CHAT }}"
+
+      # In chính xác claim sub mà GitHub đang tạo.
+      # Bước này vẫn chạy được kể cả khi AWS Trust Policy chưa khớp.
+      - name: Show OIDC subject
+        shell: bash
+        run: |
+          TOKEN_JSON="$(
+            curl --silent --show-error --fail \
+              -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com"
+          )"
+
+          ID_TOKEN="$(echo "$TOKEN_JSON" | jq -r '.value')"
+
+          ID_TOKEN="$ID_TOKEN" python3 - <<'PY'
+          import base64
+          import json
+          import os
+
+          token = os.environ["ID_TOKEN"]
+          payload = token.split(".")[1]
+          payload += "=" * (-len(payload) % 4)
+
+          claims = json.loads(
+              base64.urlsafe_b64decode(payload.encode()).decode()
+          )
+
+          print("OIDC aud:", claims.get("aud"))
+          print("OIDC sub:", claims.get("sub"))
+          PY
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v6.2.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: github-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Verify assumed AWS identity
+        run: |
+          aws sts get-caller-identity
+
+      - name: Login to Amazon ECR
+        shell: bash
+        run: |
+          REGISTRY="${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com"
+
+          aws ecr get-login-password \
+            --region "${{ vars.AWS_REGION }}" |
+            docker login \
+              --username AWS \
+              --password-stdin "$REGISTRY"
+
+      - name: Verify backend ECR access
+        run: |
+          aws ecr describe-images \
+            --repository-name "${{ vars.ECR_REPOSITORY_BACKEND }}" \
+            --region "${{ vars.AWS_REGION }}" \
+            --query 'imageDetails[].imageTags' \
+            --output json
+
+      - name: Verify chat ECR access
+        run: |
+          aws ecr describe-images \
+            --repository-name "${{ vars.ECR_REPOSITORY_CHAT }}" \
+            --region "${{ vars.AWS_REGION }}" \
+            --query 'imageDetails[].imageTags' \
+            --output json
