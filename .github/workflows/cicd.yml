@@ -8,7 +8,27 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "backend/**"
+      - "chat-service/**"
+      - "frontend/**"
+      - "scripts/**"
+      - "k8s/**"
+      - ".github/workflows/cicd.yml"
+      - ".pre-commit-config.yaml"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Select the work to run
+        required: true
+        default: ci
+        type: choice
+        options:
+          - ci
+          - ecr
+          - eks-check
+          - deploy
+          - all
 
 concurrency:
   group: cicd-${{ github.event.pull_request.number || github.ref }}
@@ -21,14 +41,16 @@ env:
   PYTHON_VERSION: "3.12"
   NODE_VERSION: "22"
 
-# ──────────────────────────────────────────────────────────────────────────────
-# STAGE 1 — TEST
-# ──────────────────────────────────────────────────────────────────────────────
 jobs:
-  backend:
-    name: backend
+  ci:
+    name: CI checks
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.mode == 'ci' ||
+      inputs.mode == 'all'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
+
     env:
       PYTHONPATH: ${{ github.workspace }}/backend
       MYPYPATH: ${{ github.workspace }}/backend
@@ -36,9 +58,17 @@ jobs:
       SECRET_KEY: test-secret
       STORAGE_BACKEND: local
       LOCAL_UPLOAD_DIR: .test_uploads
+      ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12
+      HADOLINT_IMAGE: hadolint/hadolint:v2.14.0
+      KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0
+      GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
+      TRIVY_IMAGE: aquasec/trivy:0.72.0
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -47,249 +77,367 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Run backend checks
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            chat-service/package-lock.json
+            frontend/package-lock.json
+
+      - name: Backend checks
+        id: backend
+        continue-on-error: true
         run: bash scripts/backend.sh
 
-  chat-service:
-    name: chat-service
-    if: github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: chat-service/package-lock.json
-
-      - name: Run chat-service checks
+      - name: Chat service checks
+        id: chat
+        if: github.actor != 'dependabot[bot]'
+        continue-on-error: true
         run: bash scripts/chat-service.sh
 
-  frontend:
-    name: frontend
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Run frontend checks
+      - name: Frontend checks
+        id: frontend
+        continue-on-error: true
         run: bash scripts/frontend.sh
 
-  repository-quality:
-    name: repository-quality
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Run repository quality checks
+      - name: Repository quality checks
+        id: quality
+        continue-on-error: true
         run: |
           python -m pip install PyYAML==6.0.3 pre-commit==4.6.0
           python scripts/ci/repository_quality.py
-          if [ -f .pre-commit-config.yaml ]; then
+          if [[ -f .pre-commit-config.yaml ]]; then
             python -m pre_commit run --all-files --show-diff-on-failure
           fi
 
-  infrastructure:
-    name: infrastructure
-    if: github.actor != 'dependabot[bot]'
+      - name: Compute Gitleaks diff range
+        id: gitleaks
+        if: github.actor != 'dependabot[bot]'
+        continue-on-error: true
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: bash scripts/compute-gitleaks-range.sh
+
+      - name: Infrastructure checks
+        id: infrastructure
+        if: github.actor != 'dependabot[bot]'
+        continue-on-error: true
+        env:
+          GITLEAKS_DIFF_RANGE: ${{ steps.gitleaks.outputs.range }}
+        run: |
+          python scripts/ci/infrastructure.py
+          bash scripts/check-infra.sh --git-diff-secrets
+
+      - name: Compose smoke test
+        id: smoke
+        if: github.actor != 'dependabot[bot]'
+        continue-on-error: true
+        run: bash scripts/ci/smoke-test.sh
+
+      - name: Upload Compose diagnostics
+        if: steps.smoke.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-diagnostics
+          path: ${{ runner.temp }}/compose-diagnostics
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Security scans
+        id: security
+        if: github.actor != 'dependabot[bot]'
+        continue-on-error: true
+        run: python scripts/ci/security_scan.py
+
+      - name: Evaluate CI results
+        if: always()
+        shell: bash
+        env:
+          BACKEND_RESULT: ${{ steps.backend.outcome }}
+          CHAT_RESULT: ${{ steps.chat.outcome }}
+          FRONTEND_RESULT: ${{ steps.frontend.outcome }}
+          QUALITY_RESULT: ${{ steps.quality.outcome }}
+          GITLEAKS_RESULT: ${{ steps.gitleaks.outcome }}
+          INFRASTRUCTURE_RESULT: ${{ steps.infrastructure.outcome }}
+          SMOKE_RESULT: ${{ steps.smoke.outcome }}
+          SECURITY_RESULT: ${{ steps.security.outcome }}
+        run: |
+          set -euo pipefail
+
+          failed=0
+          for name in \
+            BACKEND_RESULT \
+            CHAT_RESULT \
+            FRONTEND_RESULT \
+            QUALITY_RESULT \
+            GITLEAKS_RESULT \
+            INFRASTRUCTURE_RESULT \
+            SMOKE_RESULT \
+            SECURITY_RESULT; do
+            result="${!name:-skipped}"
+            printf '%-30s %s\n' "$name" "$result"
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              failed=1
+            fi
+          done
+
+          exit "$failed"
+
+  aws-deploy:
+    name: AWS build, check and deploy
+    needs:
+      - ci
+    if: >-
+      always() &&
+      github.actor != 'dependabot[bot]' &&
+      (needs.ci.result == 'success' || needs.ci.result == 'skipped') &&
+      (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_dispatch' && inputs.mode == 'ecr') ||
+        (github.event_name == 'workflow_dispatch' && inputs.mode == 'eks-check') ||
+        (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy') ||
+        (github.event_name == 'workflow_dispatch' && inputs.mode == 'all')
+      )
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
+    environment: production
+
+    permissions:
+      contents: read
+      id-token: write
+
     env:
-      ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12
-      HADOLINT_IMAGE: hadolint/hadolint:v2.14.0
-      KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      ECR_REPOSITORY_BACKEND: ${{ vars.ECR_REPOSITORY_BACKEND }}
+      ECR_REPOSITORY_CHAT: ${{ vars.ECR_REPOSITORY_CHAT }}
+
+      EKS_DEPLOY_ENABLED: ${{ vars.EKS_DEPLOY_ENABLED }}
+      FRONTEND_DEPLOY_ENABLED: ${{ vars.FRONTEND_DEPLOY_ENABLED }}
+
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      VITE_CHAT_API_BASE_URL: ${{ vars.VITE_CHAT_API_BASE_URL }}
+
+      FRONTEND_ORIGIN: ${{ vars.FRONTEND_ORIGIN }}
+      APP_HOST: ${{ vars.APP_HOST }}
+      API_HOST: ${{ vars.API_HOST }}
+      CHAT_HOST: ${{ vars.CHAT_HOST }}
+      API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
+      CHAT_HEALTH_URL: ${{ vars.CHAT_HEALTH_URL }}
+
+      DYNAMODB_USERS_TABLE: ${{ vars.DYNAMODB_USERS_TABLE }}
+      DYNAMODB_GROUPS_TABLE: ${{ vars.DYNAMODB_GROUPS_TABLE }}
+      DYNAMODB_MESSAGES_TABLE: ${{ vars.DYNAMODB_MESSAGES_TABLE }}
+      IRSA_ROLE_ARN: ${{ vars.IRSA_ROLE_ARN }}
+
+      S3_BUCKET: ${{ vars.S3_BUCKET || secrets.S3_BUCKET }}
+      S3_PUBLIC_BASE_URL: ${{ vars.S3_PUBLIC_BASE_URL }}
+      AI_SERVICE_BASE_URL: ${{ vars.AI_SERVICE_BASE_URL }}
+      ALB_CERTIFICATE_ARN: ${{ vars.ALB_CERTIFICATE_ARN }}
+
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      REDIS_URL: ${{ secrets.REDIS_URL }}
+      OUTBOX_QUEUE_URL: ${{ secrets.OUTBOX_QUEUE_URL }}
+      AI_SERVICE_API_KEY: ${{ secrets.AI_SERVICE_API_KEY }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Compute Gitleaks diff range
-        id: gitleaks
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: bash scripts/compute-gitleaks-range.sh
-
-      - name: Validate infrastructure
-        run: python scripts/ci/infrastructure.py
-
-      - name: Run infra checks
-        env:
-          GITLEAKS_DIFF_RANGE: ${{ steps.gitleaks.outputs.range }}
-        run: bash scripts/check-infra.sh --git-diff-secrets
-
-  smoke-test:
-    name: smoke-test
-    if: github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Run smoke test
-        run: bash scripts/ci/smoke-test.sh
-
-      - name: Collect and upload Compose diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
         with:
-          name: compose-diagnostics
-          path: ${{ runner.temp }}/compose-diagnostics
-          if-no-files-found: ignore
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          role-session-name: deploy-${{ github.run_id }}
+          mask-aws-account-id: true
 
-  security:
-    name: security
-    if: github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
-      TRIVY_IMAGE: aquasec/trivy:0.72.0
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
 
-      - name: Run security scans
-        run: python scripts/ci/security_scan.py
+      - name: Plan AWS work
+        id: plan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MODE: ${{ inputs.mode }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
 
-  # ────────────────────────────────────────────────────────────────────────────
-  # STAGE 2 — GATE
-  # ────────────────────────────────────────────────────────────────────────────
-  required-gate:
-    name: required-gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    if: always()
-    needs:
-      - backend
-      - chat-service
-      - frontend
-      - repository-quality
-      - infrastructure
-      - smoke-test
-      - security
-    env:
-      BACKEND_RESULT: ${{ needs.backend.result }}
-      CHAT_SERVICE_RESULT: ${{ needs.chat-service.result }}
-      FRONTEND_RESULT: ${{ needs.frontend.result }}
-      REPOSITORY_QUALITY_RESULT: ${{ needs.repository-quality.result }}
-      INFRASTRUCTURE_RESULT: ${{ needs.infrastructure.result }}
-      SMOKE_TEST_RESULT: ${{ needs.smoke-test.result }}
-      SECURITY_RESULT: ${{ needs.security.result }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+          run_ecr=false
+          run_eks_check=false
+          run_eks_deploy=false
+          run_frontend=false
 
-      - name: Evaluate required checks
-        run: python scripts/ci/required_gate.py
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            case "${MODE:-ci}" in
+              ecr)
+                run_ecr=true
+                ;;
+              eks-check)
+                run_eks_check=true
+                ;;
+              deploy|all)
+                if [[ "${EKS_DEPLOY_ENABLED:-false}" == "true" ]]; then
+                  run_ecr=true
+                  run_eks_check=true
+                  run_eks_deploy=true
+                fi
+                if [[ "${FRONTEND_DEPLOY_ENABLED:-false}" == "true" ]]; then
+                  run_frontend=true
+                fi
+                ;;
+            esac
+          else
+            if [[ -n "${BEFORE_SHA:-}" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              changed_files="$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")"
+            else
+              changed_files="$(git show --pretty='' --name-only "$GITHUB_SHA")"
+            fi
 
-  # ────────────────────────────────────────────────────────────────────────────
-  # STAGE 3 — DEPLOY (only on push to main)
-  # ────────────────────────────────────────────────────────────────────────────
-  deploy-frontend:
-    name: Deploy Frontend to S3/CloudFront
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]'
-    needs: required-gate
-    permissions:
-      contents: read
-      id-token: write
-    environment: production
-    env:
-      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
-      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
-      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
-      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://api.example.com' }}
-      VITE_CHAT_API_BASE_URL: ${{ vars.VITE_CHAT_API_BASE_URL || 'https://realtime.example.com' }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+            echo "Changed files:"
+            printf '%s\n' "$changed_files"
 
-      - name: Set up Node.js
+            if grep -Eq \
+              '^(backend/|chat-service/|scripts/(ci/)?deploy-eks-pipeline\.sh$|scripts/(ci/)?build-and-push-image\.sh$|scripts/k8s/|k8s/|\.github/workflows/cicd\.yml$)' \
+              <<<"$changed_files"; then
+              run_ecr=true
+              if [[ "${EKS_DEPLOY_ENABLED:-false}" == "true" ]]; then
+                run_eks_check=true
+                run_eks_deploy=true
+              fi
+            fi
+
+            if grep -Eq \
+              '^(frontend/|scripts/(ci/)?deploy-frontend\.sh$|\.github/workflows/cicd\.yml$)' \
+              <<<"$changed_files"; then
+              if [[ "${FRONTEND_DEPLOY_ENABLED:-false}" == "true" ]]; then
+                run_frontend=true
+              fi
+            fi
+          fi
+
+          {
+            echo "run_ecr=$run_ecr"
+            echo "run_eks_check=$run_eks_check"
+            echo "run_eks_deploy=$run_eks_deploy"
+            echo "run_frontend=$run_frontend"
+          } >> "$GITHUB_OUTPUT"
+
+          printf '%-22s %s\n' \
+            "Build/push ECR:" "$run_ecr" \
+            "Check EKS access:" "$run_eks_check" \
+            "Deploy EKS:" "$run_eks_deploy" \
+            "Deploy frontend:" "$run_frontend"
+
+      - name: Login to Amazon ECR
+        if: steps.plan.outputs.run_ecr == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up kubectl
+        if: steps.plan.outputs.run_eks_check == 'true'
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig and verify EKS access
+        if: steps.plan.outputs.run_eks_check == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          aws eks update-kubeconfig \
+            --name "$EKS_CLUSTER_NAME" \
+            --region "$AWS_REGION"
+
+          test "$(kubectl auth can-i get nodes)" = "yes"
+          test "$(kubectl auth can-i create namespaces)" = "yes"
+          test "$(kubectl auth can-i create deployments.apps --namespace internship)" = "yes"
+          test "$(kubectl auth can-i create jobs.batch --namespace internship)" = "yes"
+
+          kubectl get nodes -o wide
+          kubectl get pods --namespace kube-system
+
+      - name: Build, push and optionally deploy backend/chat
+        if: steps.plan.outputs.run_ecr == 'true'
+        shell: bash
+        env:
+          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+          DEPLOY_EKS: ${{ steps.plan.outputs.run_eks_deploy }}
+        run: |
+          set -euo pipefail
+
+          script=""
+          for candidate in \
+            scripts/deploy-eks-pipeline.sh \
+            scripts/ci/deploy-eks-pipeline.sh; do
+            if [[ -f "$candidate" ]]; then
+              script="$candidate"
+              break
+            fi
+          done
+
+          if [[ -z "$script" ]]; then
+            echo "Cannot find deploy-eks-pipeline.sh" >&2
+            exit 1
+          fi
+
+          echo "Using $script"
+          bash "$script"
+
+      - name: Set up Node.js for frontend deploy
+        if: steps.plan.outputs.run_frontend == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
-          aws-region: ${{ env.AWS_REGION }}
-
       - name: Build and deploy frontend
-        run: bash scripts/deploy-frontend.sh
+        if: steps.plan.outputs.run_frontend == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
 
-  deploy-eks:
-    name: Deploy Backend & Chat to EKS
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]'
-    needs: required-gate
-    environment: production
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
-      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
-      ECR_REPOSITORY_BACKEND: ${{ vars.ECR_REPOSITORY_BACKEND || 'internship-api' }}
-      ECR_REPOSITORY_CHAT: ${{ vars.ECR_REPOSITORY_CHAT || 'internship-chat' }}
-      FRONTEND_ORIGIN: ${{ vars.FRONTEND_ORIGIN || 'https://app.example.com' }}
-      API_HOST: ${{ vars.API_HOST || 'api.example.com' }}
-      CHAT_HOST: ${{ vars.CHAT_HOST || 'realtime.example.com' }}
-      API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
-      CHAT_HEALTH_URL: ${{ vars.CHAT_HEALTH_URL }}
-      DYNAMODB_USERS_TABLE: ${{ vars.DYNAMODB_USERS_TABLE || 'ChatUsers' }}
-      DYNAMODB_GROUPS_TABLE: ${{ vars.DYNAMODB_GROUPS_TABLE || 'ChatGroups' }}
-      DYNAMODB_MESSAGES_TABLE: ${{ vars.DYNAMODB_MESSAGES_TABLE || 'ChatMessages' }}
-      IRSA_ROLE_ARN: ${{ vars.IRSA_ROLE_ARN }}
-      SECRET_KEY: ${{ secrets.SECRET_KEY }}
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      REDIS_URL: ${{ secrets.REDIS_URL }}
-      S3_BUCKET: ${{ secrets.S3_BUCKET }}
-      S3_PUBLIC_BASE_URL: ${{ vars.S3_PUBLIC_BASE_URL }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+          script=""
+          for candidate in \
+            scripts/deploy-frontend.sh \
+            scripts/ci/deploy-frontend.sh; do
+            if [[ -f "$candidate" ]]; then
+              script="$candidate"
+              break
+            fi
+          done
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
-          aws-region: ${{ env.AWS_REGION }}
+          if [[ -z "$script" ]]; then
+            echo "Cannot find deploy-frontend.sh" >&2
+            exit 1
+          fi
 
-      - name: Login to Amazon ECR
-        id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
+          echo "Using $script"
+          bash "$script"
 
-      - name: Set up kubectl
-        uses: azure/setup-kubectl@v4
-
-      - name: Build, push and deploy
-        env:
-          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
-        run: bash scripts/deploy-eks-pipeline.sh
+      - name: Deployment summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## AWS workflow summary"
+            echo
+            echo "| Operation | Planned |"
+            echo "|---|---|"
+            echo "| Build/push ECR | ${{ steps.plan.outputs.run_ecr || 'false' }} |"
+            echo "| Check EKS access | ${{ steps.plan.outputs.run_eks_check || 'false' }} |"
+            echo "| Deploy EKS | ${{ steps.plan.outputs.run_eks_deploy || 'false' }} |"
+            echo "| Deploy frontend | ${{ steps.plan.outputs.run_frontend || 'false' }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
