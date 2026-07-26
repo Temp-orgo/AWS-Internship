@@ -70,7 +70,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -214,7 +214,7 @@ jobs:
           steps.scope.outputs.security == 'true' ||
           steps.scope.outputs.quality == 'true' ||
           github.event_name == 'workflow_dispatch'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -224,7 +224,7 @@ jobs:
         if: >-
           steps.scope.outputs.chat == 'true' ||
           steps.scope.outputs.frontend == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -321,7 +321,7 @@ jobs:
 
       - name: Upload Compose diagnostics
         if: steps.smoke.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: compose-diagnostics
           path: ${{ runner.temp }}/compose-diagnostics
@@ -449,7 +449,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -545,7 +545,7 @@ jobs:
 
       - name: Set up kubectl
         if: steps.plan.outputs.run_eks_check == 'true'
-        uses: azure/setup-kubectl@v4
+        uses: azure/setup-kubectl@v5
 
       - name: Configure kubeconfig and verify EKS access
         if: steps.plan.outputs.run_eks_check == 'true'
@@ -608,7 +608,7 @@ jobs:
 
       - name: Set up Node.js for frontend deploy
         if: steps.plan.outputs.run_frontend == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
