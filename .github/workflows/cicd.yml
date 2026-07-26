@@ -14,6 +14,8 @@ on:
       - "frontend/**"
       - "scripts/**"
       - "k8s/**"
+      - "docker-compose*.yml"
+      - "Dockerfile*"
       - ".github/workflows/cicd.yml"
       - ".pre-commit-config.yaml"
   workflow_dispatch:
@@ -30,6 +32,8 @@ on:
           - deploy
           - all
 
+# A newer run on the same branch/PR cancels the older one. This prevents
+# obsolete CI and deployment runs from continuing to consume Actions minutes.
 concurrency:
   group: cicd-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -49,7 +53,11 @@ jobs:
       inputs.mode == 'ci' ||
       inputs.mode == 'all'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
+
+    outputs:
+      deploy_backend: ${{ steps.scope.outputs.deploy_backend }}
+      deploy_frontend: ${{ steps.scope.outputs.deploy_frontend }}
 
     env:
       PYTHONPATH: ${{ github.workspace }}/backend
@@ -66,7 +74,146 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Detect affected components
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          backend=false
+          chat=false
+          frontend=false
+          infrastructure=false
+          smoke=false
+          security=false
+          quality=false
+          deploy_backend=false
+          deploy_frontend=false
+          from_ref=""
+          to_ref="$CURRENT_SHA"
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            backend=true
+            chat=true
+            frontend=true
+            infrastructure=true
+            smoke=true
+            security=true
+            quality=true
+          else
+            if [[ "$EVENT_NAME" == "pull_request" ]]; then
+              from_ref="${PR_BASE_SHA:-}"
+            else
+              from_ref="${BEFORE_SHA:-}"
+            fi
+
+            if [[ -n "$from_ref" ]] &&
+               [[ ! "$from_ref" =~ ^0+$ ]] &&
+               git cat-file -e "${from_ref}^{commit}" 2>/dev/null; then
+              changed_files="$(git diff --name-only "$from_ref" "$CURRENT_SHA")"
+            else
+              changed_files="$(git show --pretty='' --name-only "$CURRENT_SHA")"
+              from_ref=""
+            fi
+
+            echo "Changed files:"
+            printf '%s\n' "$changed_files"
+
+            if grep -Eq \
+              '^(backend/|scripts/backend\.sh$)' \
+              <<<"$changed_files"; then
+              backend=true
+            fi
+
+            if grep -Eq \
+              '^(chat-service/|scripts/chat-service\.sh$)' \
+              <<<"$changed_files"; then
+              chat=true
+            fi
+
+            if grep -Eq \
+              '^(frontend/|scripts/frontend\.sh$)' \
+              <<<"$changed_files"; then
+              frontend=true
+            fi
+
+            if grep -Eq \
+              '^(k8s/|scripts/ci/infrastructure\.py$|scripts/check-infra\.sh$|scripts/compute-gitleaks-range\.sh$|docker-compose[^/]*\.ya?ml$|Dockerfile|\.github/workflows/)' \
+              <<<"$changed_files"; then
+              infrastructure=true
+            fi
+
+            if grep -Eq \
+              '^(backend/|chat-service/|scripts/ci/smoke-test\.sh$|docker-compose[^/]*\.ya?ml$|Dockerfile)' \
+              <<<"$changed_files"; then
+              smoke=true
+            fi
+
+            if grep -Eq \
+              '^(backend/|chat-service/|frontend/|scripts/ci/security_scan\.py$|Dockerfile|\.github/workflows/)' \
+              <<<"$changed_files"; then
+              security=true
+            fi
+
+            if grep -Eq \
+              '^(backend/|chat-service/|frontend/|scripts/|k8s/|docker-compose[^/]*\.ya?ml$|Dockerfile|\.github/workflows/|\.pre-commit-config\.yaml$)' \
+              <<<"$changed_files"; then
+              quality=true
+            fi
+
+            # Production backend/chat deployment is only planned for actual
+            # runtime, deployment-script, or Kubernetes changes. Editing the
+            # workflow itself does not automatically redeploy production.
+            if grep -Eq \
+              '^(backend/|chat-service/|scripts/(ci/)?deploy-eks-pipeline\.sh$|scripts/(ci/)?build-and-push-image\.sh$|scripts/k8s/|k8s/)' \
+              <<<"$changed_files"; then
+              deploy_backend=true
+            fi
+
+            if grep -Eq \
+              '^(frontend/|scripts/(ci/)?deploy-frontend\.sh$)' \
+              <<<"$changed_files"; then
+              deploy_frontend=true
+            fi
+          fi
+
+          {
+            echo "backend=$backend"
+            echo "chat=$chat"
+            echo "frontend=$frontend"
+            echo "infrastructure=$infrastructure"
+            echo "smoke=$smoke"
+            echo "security=$security"
+            echo "quality=$quality"
+            echo "deploy_backend=$deploy_backend"
+            echo "deploy_frontend=$deploy_frontend"
+            echo "from_ref=$from_ref"
+            echo "to_ref=$to_ref"
+          } >> "$GITHUB_OUTPUT"
+
+          printf '%-24s %s\n' \
+            "Backend checks:" "$backend" \
+            "Chat checks:" "$chat" \
+            "Frontend checks:" "$frontend" \
+            "Infrastructure checks:" "$infrastructure" \
+            "Compose smoke test:" "$smoke" \
+            "Security scans:" "$security" \
+            "Quality checks:" "$quality" \
+            "Deploy backend/chat:" "$deploy_backend" \
+            "Deploy frontend:" "$deploy_frontend"
+
       - name: Set up Python
+        if: >-
+          steps.scope.outputs.backend == 'true' ||
+          steps.scope.outputs.infrastructure == 'true' ||
+          steps.scope.outputs.security == 'true' ||
+          steps.scope.outputs.quality == 'true' ||
+          github.event_name == 'workflow_dispatch'
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -74,6 +221,9 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Set up Node.js
+        if: >-
+          steps.scope.outputs.chat == 'true' ||
+          steps.scope.outputs.frontend == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -84,6 +234,7 @@ jobs:
 
       - name: Backend checks
         id: backend
+        if: steps.scope.outputs.backend == 'true'
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -94,28 +245,48 @@ jobs:
 
       - name: Chat service checks
         id: chat
-        if: github.actor != 'dependabot[bot]'
+        if: >-
+          steps.scope.outputs.chat == 'true' &&
+          github.actor != 'dependabot[bot]'
         continue-on-error: true
         run: bash scripts/chat-service.sh
 
       - name: Frontend checks
         id: frontend
+        if: steps.scope.outputs.frontend == 'true'
         continue-on-error: true
         run: bash scripts/frontend.sh
 
       - name: Repository quality checks
         id: quality
+        if: steps.scope.outputs.quality == 'true'
         continue-on-error: true
+        env:
+          FROM_REF: ${{ steps.scope.outputs.from_ref }}
+          TO_REF: ${{ steps.scope.outputs.to_ref }}
         run: |
+          set -euo pipefail
+
           python -m pip install PyYAML==6.0.3 pre-commit==4.6.0
           python scripts/ci/repository_quality.py
+
           if [[ -f .pre-commit-config.yaml ]]; then
-            python -m pre_commit run --all-files --show-diff-on-failure
+            if [[ -n "${FROM_REF:-}" ]] &&
+               git cat-file -e "${FROM_REF}^{commit}" 2>/dev/null; then
+              python -m pre_commit run \
+                --from-ref "$FROM_REF" \
+                --to-ref "$TO_REF" \
+                --show-diff-on-failure
+            else
+              python -m pre_commit run --all-files --show-diff-on-failure
+            fi
           fi
 
       - name: Compute Gitleaks diff range
         id: gitleaks
-        if: github.actor != 'dependabot[bot]'
+        if: >-
+          steps.scope.outputs.infrastructure == 'true' &&
+          github.actor != 'dependabot[bot]'
         continue-on-error: true
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -124,7 +295,9 @@ jobs:
 
       - name: Infrastructure checks
         id: infrastructure
-        if: github.actor != 'dependabot[bot]'
+        if: >-
+          steps.scope.outputs.infrastructure == 'true' &&
+          github.actor != 'dependabot[bot]'
         continue-on-error: true
         env:
           GITLEAKS_DIFF_RANGE: ${{ steps.gitleaks.outputs.range }}
@@ -134,7 +307,9 @@ jobs:
 
       - name: Compose smoke test
         id: smoke
-        if: github.actor != 'dependabot[bot]'
+        if: >-
+          steps.scope.outputs.smoke == 'true' &&
+          github.actor != 'dependabot[bot]'
         continue-on-error: true
         env:
           DATABASE_URL: postgresql+psycopg2://postgres:postgres@db:5432/internship_tracker
@@ -151,11 +326,13 @@ jobs:
           name: compose-diagnostics
           path: ${{ runner.temp }}/compose-diagnostics
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 1
 
       - name: Security scans
         id: security
-        if: github.actor != 'dependabot[bot]'
+        if: >-
+          steps.scope.outputs.security == 'true' &&
+          github.actor != 'dependabot[bot]'
         continue-on-error: true
         run: python scripts/ci/security_scan.py
 
@@ -202,14 +379,26 @@ jobs:
       github.actor != 'dependabot[bot]' &&
       (needs.ci.result == 'success' || needs.ci.result == 'skipped') &&
       (
-        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-        (github.event_name == 'workflow_dispatch' && inputs.mode == 'ecr') ||
-        (github.event_name == 'workflow_dispatch' && inputs.mode == 'eks-check') ||
-        (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy') ||
-        (github.event_name == 'workflow_dispatch' && inputs.mode == 'all')
+        (
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          (
+            needs.ci.outputs.deploy_backend == 'true' ||
+            needs.ci.outputs.deploy_frontend == 'true'
+          )
+        ) ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          (
+            inputs.mode == 'ecr' ||
+            inputs.mode == 'eks-check' ||
+            inputs.mode == 'deploy' ||
+            inputs.mode == 'all'
+          )
+        )
       )
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     environment: production
 
     permissions:
@@ -255,23 +444,14 @@ jobs:
       OUTBOX_QUEUE_URL: ${{ secrets.OUTBOX_QUEUE_URL }}
       AI_SERVICE_API_KEY: ${{ secrets.AI_SERVICE_API_KEY }}
 
+      CI_DEPLOY_BACKEND: ${{ needs.ci.outputs.deploy_backend }}
+      CI_DEPLOY_FRONTEND: ${{ needs.ci.outputs.deploy_frontend }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
-          aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
-          role-session-name: deploy-${{ github.run_id }}
-          mask-aws-account-id: true
-
-      - name: Verify AWS identity
-        run: aws sts get-caller-identity
 
       - name: Plan AWS work
         id: plan
@@ -279,7 +459,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           MODE: ${{ inputs.mode }}
-          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
 
@@ -306,20 +485,13 @@ jobs:
                   run_frontend=true
                 fi
                 ;;
+              *)
+                echo "Unsupported AWS mode: ${MODE:-}" >&2
+                exit 1
+                ;;
             esac
           else
-            if [[ -n "${BEFORE_SHA:-}" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-              changed_files="$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")"
-            else
-              changed_files="$(git show --pretty='' --name-only "$GITHUB_SHA")"
-            fi
-
-            echo "Changed files:"
-            printf '%s\n' "$changed_files"
-
-            if grep -Eq \
-              '^(backend/|chat-service/|scripts/(ci/)?deploy-eks-pipeline\.sh$|scripts/(ci/)?build-and-push-image\.sh$|scripts/k8s/|k8s/|\.github/workflows/cicd\.yml$)' \
-              <<<"$changed_files"; then
+            if [[ "${CI_DEPLOY_BACKEND:-false}" == "true" ]]; then
               run_ecr=true
               if [[ "${EKS_DEPLOY_ENABLED:-false}" == "true" ]]; then
                 run_eks_check=true
@@ -327,12 +499,9 @@ jobs:
               fi
             fi
 
-            if grep -Eq \
-              '^(frontend/|scripts/(ci/)?deploy-frontend\.sh$|\.github/workflows/cicd\.yml$)' \
-              <<<"$changed_files"; then
-              if [[ "${FRONTEND_DEPLOY_ENABLED:-false}" == "true" ]]; then
-                run_frontend=true
-              fi
+            if [[ "${CI_DEPLOY_FRONTEND:-false}" == "true" ]] &&
+               [[ "${FRONTEND_DEPLOY_ENABLED:-false}" == "true" ]]; then
+              run_frontend=true
             fi
           fi
 
@@ -348,6 +517,26 @@ jobs:
             "Check EKS access:" "$run_eks_check" \
             "Deploy EKS:" "$run_eks_deploy" \
             "Deploy frontend:" "$run_frontend"
+
+      - name: Configure AWS credentials
+        if: >-
+          steps.plan.outputs.run_ecr == 'true' ||
+          steps.plan.outputs.run_eks_check == 'true' ||
+          steps.plan.outputs.run_frontend == 'true'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          role-session-name: deploy-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Verify AWS identity
+        if: >-
+          steps.plan.outputs.run_ecr == 'true' ||
+          steps.plan.outputs.run_eks_check == 'true' ||
+          steps.plan.outputs.run_frontend == 'true'
+        run: aws sts get-caller-identity
 
       - name: Login to Amazon ECR
         if: steps.plan.outputs.run_ecr == 'true'
@@ -376,32 +565,46 @@ jobs:
           kubectl get nodes -o wide
           kubectl get pods --namespace kube-system
 
-      - name: Build, push and optionally deploy backend/chat
-        if: steps.plan.outputs.run_ecr == 'true'
+      - name: Build and push backend/chat images only
+        if: >-
+          steps.plan.outputs.run_ecr == 'true' &&
+          steps.plan.outputs.run_eks_deploy != 'true'
         shell: bash
         env:
           ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
-          DEPLOY_EKS: ${{ steps.plan.outputs.run_eks_deploy }}
         run: |
           set -euo pipefail
 
-          script=""
-          for candidate in \
-            scripts/deploy-eks-pipeline.sh \
-            scripts/ci/deploy-eks-pipeline.sh; do
-            if [[ -f "$candidate" ]]; then
-              script="$candidate"
-              break
-            fi
+          bash scripts/ci/build-and-push-image.sh \
+            "$ECR_REGISTRY" "$ECR_REPOSITORY_BACKEND" ./backend BACKEND_IMAGE
+
+          bash scripts/ci/build-and-push-image.sh \
+            "$ECR_REGISTRY" "$ECR_REPOSITORY_CHAT" ./chat-service CHAT_IMAGE
+
+      - name: Build, push and deploy backend/chat to EKS
+        if: steps.plan.outputs.run_eks_deploy == 'true'
+        shell: bash
+        env:
+          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+          DEPLOY_EKS: "true"
+        run: bash scripts/ci/deploy-eks-pipeline.sh
+
+      - name: Verify pushed image tags
+        if: steps.plan.outputs.run_ecr == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for repository in \
+            "$ECR_REPOSITORY_BACKEND" \
+            "$ECR_REPOSITORY_CHAT"; do
+            aws ecr describe-images \
+              --region "$AWS_REGION" \
+              --repository-name "$repository" \
+              --image-ids imageTag="$GITHUB_SHA" \
+              --query 'imageDetails[0].{Digest:imageDigest,PushedAt:imagePushedAt}' \
+              --output table
           done
-
-          if [[ -z "$script" ]]; then
-            echo "Cannot find deploy-eks-pipeline.sh" >&2
-            exit 1
-          fi
-
-          echo "Using $script"
-          bash "$script"
 
       - name: Set up Node.js for frontend deploy
         if: steps.plan.outputs.run_frontend == 'true'
@@ -414,26 +617,7 @@ jobs:
       - name: Build and deploy frontend
         if: steps.plan.outputs.run_frontend == 'true'
         shell: bash
-        run: |
-          set -euo pipefail
-
-          script=""
-          for candidate in \
-            scripts/deploy-frontend.sh \
-            scripts/ci/deploy-frontend.sh; do
-            if [[ -f "$candidate" ]]; then
-              script="$candidate"
-              break
-            fi
-          done
-
-          if [[ -z "$script" ]]; then
-            echo "Cannot find deploy-frontend.sh" >&2
-            exit 1
-          fi
-
-          echo "Using $script"
-          bash "$script"
+        run: bash scripts/ci/deploy-frontend.sh
 
       - name: Deployment summary
         if: always()
