@@ -1,1 +1,1 @@
-"""Standalone Qwen3 reranker service package."""
+"""Standalone AI service package."""

@@ -10,12 +10,14 @@ on:
       - main
     paths:
       - "backend/**"
+      - "ai_service/**"
       - "chat-service/**"
       - "frontend/**"
       - "scripts/**"
       - "k8s/**"
       - "docker-compose*.yml"
       - "Dockerfile*"
+      - "requirements-qwen.txt"
       - ".github/workflows/cicd.yml"
       - ".pre-commit-config.yaml"
   workflow_dispatch:
@@ -146,25 +148,25 @@ jobs:
             fi
 
             if grep -Eq \
-              '^(k8s/|scripts/ci/infrastructure\.py$|scripts/check-infra\.sh$|scripts/compute-gitleaks-range\.sh$|docker-compose[^/]*\.ya?ml$|Dockerfile|\.github/workflows/)' \
+              '^(ai_service/|k8s/|requirements-qwen\.txt$|scripts/ci/infrastructure\.py$|scripts/check-infra\.sh$|scripts/compute-gitleaks-range\.sh$|docker-compose[^/]*\.ya?ml$|Dockerfile|\.github/workflows/)' \
               <<<"$changed_files"; then
               infrastructure=true
             fi
 
             if grep -Eq \
-              '^(backend/|chat-service/|scripts/ci/smoke-test\.sh$|docker-compose[^/]*\.ya?ml$|Dockerfile)' \
+              '^(backend/|ai_service/|chat-service/|requirements-qwen\.txt$|scripts/ci/smoke-test\.sh$|docker-compose[^/]*\.ya?ml$|Dockerfile)' \
               <<<"$changed_files"; then
               smoke=true
             fi
 
             if grep -Eq \
-              '^(backend/|chat-service/|frontend/|scripts/ci/security_scan\.py$|Dockerfile|\.github/workflows/)' \
+              '^(backend/|ai_service/|chat-service/|frontend/|requirements-qwen\.txt$|scripts/ci/security_scan\.py$|Dockerfile|\.github/workflows/)' \
               <<<"$changed_files"; then
               security=true
             fi
 
             if grep -Eq \
-              '^(backend/|chat-service/|frontend/|scripts/|k8s/|docker-compose[^/]*\.ya?ml$|Dockerfile|\.github/workflows/|\.pre-commit-config\.yaml$)' \
+              '^(backend/|ai_service/|chat-service/|frontend/|requirements-qwen\.txt$|scripts/|k8s/|docker-compose[^/]*\.ya?ml$|Dockerfile|\.github/workflows/|\.pre-commit-config\.yaml$)' \
               <<<"$changed_files"; then
               quality=true
             fi
@@ -173,7 +175,7 @@ jobs:
             # runtime, deployment-script, or Kubernetes changes. Editing the
             # workflow itself does not automatically redeploy production.
             if grep -Eq \
-              '^(backend/|chat-service/|scripts/(ci/)?deploy-eks-pipeline\.sh$|scripts/(ci/)?build-and-push-image\.sh$|scripts/k8s/|k8s/)' \
+              '^(backend/|ai_service/|chat-service/|requirements-qwen\.txt$|scripts/(ci/)?deploy-eks-pipeline\.sh$|scripts/(ci/)?build-and-push-image\.sh$|scripts/k8s/|k8s/|Dockerfile\.ai-service$)' \
               <<<"$changed_files"; then
               deploy_backend=true
             fi
@@ -417,8 +419,11 @@ jobs:
       EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
       ECR_REPOSITORY_BACKEND: ${{ vars.ECR_REPOSITORY_BACKEND }}
       ECR_REPOSITORY_CHAT: ${{ vars.ECR_REPOSITORY_CHAT }}
+      ECR_REPOSITORY_AI: ${{ vars.ECR_REPOSITORY_AI }}
 
       EKS_DEPLOY_ENABLED: ${{ vars.EKS_DEPLOY_ENABLED }}
+      AI_DEPLOY_ENABLED: ${{ vars.AI_DEPLOY_ENABLED }}
+      PROCESSING_WORKER_ENABLED: ${{ vars.PROCESSING_WORKER_ENABLED }}
       FRONTEND_DEPLOY_ENABLED: ${{ vars.FRONTEND_DEPLOY_ENABLED }}
       ENABLE_ALB_INGRESS: ${{ vars.ENABLE_ALB_INGRESS }}
 
@@ -669,7 +674,7 @@ jobs:
           kubectl get nodes -o wide
           kubectl get pods --namespace kube-system
 
-      - name: Build and push backend/chat images only
+      - name: Build and push backend/chat/AI images only
         if: >-
           steps.plan.outputs.run_ecr == 'true' &&
           steps.plan.outputs.run_eks_deploy != 'true'
@@ -679,13 +684,26 @@ jobs:
         run: |
           set -euo pipefail
 
-          bash scripts/ci/build-and-push-image.sh \
+          bash scripts/build-and-push-image.sh \
             "$ECR_REGISTRY" "$ECR_REPOSITORY_BACKEND" ./backend BACKEND_IMAGE
 
-          bash scripts/ci/build-and-push-image.sh \
+          bash scripts/build-and-push-image.sh \
             "$ECR_REGISTRY" "$ECR_REPOSITORY_CHAT" ./chat-service CHAT_IMAGE
 
-      - name: Build, push and deploy backend/chat to EKS
+          if [[ "${AI_DEPLOY_ENABLED:-false}" == "true" ]]; then
+            : "${ECR_REPOSITORY_AI:?ECR_REPOSITORY_AI is required when AI_DEPLOY_ENABLED=true}"
+            AI_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY_AI}:${GITHUB_SHA}"
+
+            docker build \
+              --file Dockerfile.ai-service \
+              --tag "${AI_IMAGE}" \
+              .
+
+            docker push "${AI_IMAGE}"
+            echo "AI_IMAGE=${AI_IMAGE}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build, push and deploy backend/chat/AI to EKS
         if: steps.plan.outputs.run_eks_deploy == 'true'
         shell: bash
         env:
@@ -699,9 +717,15 @@ jobs:
         run: |
           set -euo pipefail
 
-          for repository in \
-            "$ECR_REPOSITORY_BACKEND" \
-            "$ECR_REPOSITORY_CHAT"; do
+          repositories=(
+            "$ECR_REPOSITORY_BACKEND"
+            "$ECR_REPOSITORY_CHAT"
+          )
+          if [[ "${AI_DEPLOY_ENABLED:-false}" == "true" ]]; then
+            repositories+=("$ECR_REPOSITORY_AI")
+          fi
+
+          for repository in "${repositories[@]}"; do
             aws ecr describe-images \
               --region "$AWS_REGION" \
               --repository-name "$repository" \
