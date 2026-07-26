@@ -29,6 +29,9 @@ on:
           - ci
           - ecr
           - eks-check
+          - sagemaker-check
+          - sagemaker-deploy
+          - sagemaker-delete
           - deploy
           - all
 
@@ -392,6 +395,9 @@ jobs:
           (
             inputs.mode == 'ecr' ||
             inputs.mode == 'eks-check' ||
+            inputs.mode == 'sagemaker-check' ||
+            inputs.mode == 'sagemaker-deploy' ||
+            inputs.mode == 'sagemaker-delete' ||
             inputs.mode == 'deploy' ||
             inputs.mode == 'all'
           )
@@ -415,6 +421,14 @@ jobs:
       EKS_DEPLOY_ENABLED: ${{ vars.EKS_DEPLOY_ENABLED }}
       FRONTEND_DEPLOY_ENABLED: ${{ vars.FRONTEND_DEPLOY_ENABLED }}
       ENABLE_ALB_INGRESS: ${{ vars.ENABLE_ALB_INGRESS }}
+
+      SAGEMAKER_DEPLOY_ENABLED: ${{ vars.SAGEMAKER_DEPLOY_ENABLED }}
+      SAGEMAKER_MODEL_ID: ${{ vars.SAGEMAKER_MODEL_ID }}
+      SAGEMAKER_MODEL_VERSION: ${{ vars.SAGEMAKER_MODEL_VERSION || '*' }}
+      SAGEMAKER_INSTANCE_TYPE: ${{ vars.SAGEMAKER_INSTANCE_TYPE }}
+      SAGEMAKER_INITIAL_INSTANCE_COUNT: ${{ vars.SAGEMAKER_INITIAL_INSTANCE_COUNT || '1' }}
+      SAGEMAKER_ENDPOINT_NAME: ${{ vars.SAGEMAKER_ENDPOINT_NAME }}
+      SAGEMAKER_EXECUTION_ROLE_ARN: ${{ vars.SAGEMAKER_EXECUTION_ROLE_ARN }}
 
       FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
       CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
@@ -466,6 +480,9 @@ jobs:
           run_eks_check=false
           run_eks_deploy=false
           run_frontend=false
+          run_sagemaker_check=false
+          run_sagemaker_deploy=false
+          run_sagemaker_delete=false
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             case "${MODE:-ci}" in
@@ -475,7 +492,35 @@ jobs:
               eks-check)
                 run_eks_check=true
                 ;;
-              deploy|all)
+              sagemaker-check)
+                run_sagemaker_check=true
+                ;;
+              sagemaker-deploy)
+                if [[ "${SAGEMAKER_DEPLOY_ENABLED:-false}" != "true" ]]; then
+                  echo "SAGEMAKER_DEPLOY_ENABLED must be true" >&2
+                  exit 1
+                fi
+                run_sagemaker_check=true
+                run_sagemaker_deploy=true
+                ;;
+              sagemaker-delete)
+                run_sagemaker_delete=true
+                ;;
+              deploy)
+                if [[ "${EKS_DEPLOY_ENABLED:-false}" == "true" ]]; then
+                  run_ecr=true
+                  run_eks_check=true
+                  run_eks_deploy=true
+                fi
+                if [[ "${FRONTEND_DEPLOY_ENABLED:-false}" == "true" ]]; then
+                  run_frontend=true
+                fi
+                ;;
+              all)
+                if [[ "${SAGEMAKER_DEPLOY_ENABLED:-false}" == "true" ]]; then
+                  run_sagemaker_check=true
+                  run_sagemaker_deploy=true
+                fi
                 if [[ "${EKS_DEPLOY_ENABLED:-false}" == "true" ]]; then
                   run_ecr=true
                   run_eks_check=true
@@ -510,19 +555,28 @@ jobs:
             echo "run_eks_check=$run_eks_check"
             echo "run_eks_deploy=$run_eks_deploy"
             echo "run_frontend=$run_frontend"
+            echo "run_sagemaker_check=$run_sagemaker_check"
+            echo "run_sagemaker_deploy=$run_sagemaker_deploy"
+            echo "run_sagemaker_delete=$run_sagemaker_delete"
           } >> "$GITHUB_OUTPUT"
 
           printf '%-22s %s\n' \
             "Build/push ECR:" "$run_ecr" \
             "Check EKS access:" "$run_eks_check" \
             "Deploy EKS:" "$run_eks_deploy" \
-            "Deploy frontend:" "$run_frontend"
+            "Deploy frontend:" "$run_frontend" \
+            "Check SageMaker:" "$run_sagemaker_check" \
+            "Deploy SageMaker:" "$run_sagemaker_deploy" \
+            "Delete SageMaker:" "$run_sagemaker_delete"
 
       - name: Configure AWS credentials
         if: >-
           steps.plan.outputs.run_ecr == 'true' ||
           steps.plan.outputs.run_eks_check == 'true' ||
-          steps.plan.outputs.run_frontend == 'true'
+          steps.plan.outputs.run_frontend == 'true' ||
+          steps.plan.outputs.run_sagemaker_check == 'true' ||
+          steps.plan.outputs.run_sagemaker_deploy == 'true' ||
+          steps.plan.outputs.run_sagemaker_delete == 'true'
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
@@ -535,8 +589,58 @@ jobs:
         if: >-
           steps.plan.outputs.run_ecr == 'true' ||
           steps.plan.outputs.run_eks_check == 'true' ||
-          steps.plan.outputs.run_frontend == 'true'
+          steps.plan.outputs.run_frontend == 'true' ||
+          steps.plan.outputs.run_sagemaker_check == 'true' ||
+          steps.plan.outputs.run_sagemaker_deploy == 'true' ||
+          steps.plan.outputs.run_sagemaker_delete == 'true'
         run: aws sts get-caller-identity
+
+      - name: Set up Python for SageMaker
+        if: >-
+          steps.plan.outputs.run_sagemaker_check == 'true' ||
+          steps.plan.outputs.run_sagemaker_deploy == 'true' ||
+          steps.plan.outputs.run_sagemaker_delete == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install SageMaker deployment dependencies
+        if: >-
+          steps.plan.outputs.run_sagemaker_check == 'true' ||
+          steps.plan.outputs.run_sagemaker_deploy == 'true' ||
+          steps.plan.outputs.run_sagemaker_delete == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          if [[ "${{ steps.plan.outputs.run_sagemaker_deploy }}" == "true" ]]; then
+            python -m pip install "sagemaker==3.16.0"
+          else
+            python -m pip install "boto3>=1.40,<2"
+          fi
+
+      - name: Preflight SageMaker JumpStart deployment
+        if: steps.plan.outputs.run_sagemaker_check == 'true'
+        shell: bash
+        run: python scripts/ci/sagemaker-jumpstart.py preflight
+
+      - name: Deploy or update SageMaker Qwen endpoint
+        if: steps.plan.outputs.run_sagemaker_deploy == 'true'
+        shell: bash
+        run: python scripts/ci/sagemaker-jumpstart.py deploy
+
+      - name: Show SageMaker endpoint status
+        if: >-
+          steps.plan.outputs.run_sagemaker_check == 'true' ||
+          steps.plan.outputs.run_sagemaker_deploy == 'true'
+        shell: bash
+        run: python scripts/ci/sagemaker-jumpstart.py status
+
+      - name: Delete SageMaker endpoint and generated resources
+        if: steps.plan.outputs.run_sagemaker_delete == 'true'
+        shell: bash
+        run: python scripts/ci/sagemaker-jumpstart.py delete
 
       - name: Login to Amazon ECR
         if: steps.plan.outputs.run_ecr == 'true'
@@ -632,4 +736,7 @@ jobs:
             echo "| Check EKS access | ${{ steps.plan.outputs.run_eks_check || 'false' }} |"
             echo "| Deploy EKS | ${{ steps.plan.outputs.run_eks_deploy || 'false' }} |"
             echo "| Deploy frontend | ${{ steps.plan.outputs.run_frontend || 'false' }} |"
+            echo "| Check SageMaker | ${{ steps.plan.outputs.run_sagemaker_check || 'false' }} |"
+            echo "| Deploy SageMaker | ${{ steps.plan.outputs.run_sagemaker_deploy || 'false' }} |"
+            echo "| Delete SageMaker | ${{ steps.plan.outputs.run_sagemaker_delete || 'false' }} |"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -138,8 +138,13 @@ wait_for_url() {
   local attempts="${3:-60}"
   local sleep_seconds="${4:-3}"
 
-  local response_file="${diagnostics_dir}/$(echo "${service}-${url}" |
-    tr '/:?' '____').response"
+  local response_name
+  local response_file
+  local http_code
+  local response_body
+
+  response_name="$(printf '%s' "${service}-${url}" | tr '/:?' '____')"
+  response_file="${diagnostics_dir}/${response_name}.response"
 
   for attempt in $(seq 1 "${attempts}"); do
     if ! service_is_running "${service}"; then
