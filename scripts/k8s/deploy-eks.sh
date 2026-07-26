@@ -19,9 +19,11 @@ INGRESS_MANIFEST="${INGRESS_MANIFEST:-k8s/eks/ingress-alb.yaml}"
 AI_SERVICE_BASE_URL="${AI_SERVICE_BASE_URL:-http://ai-service:8010}"
 FRONTEND_IMAGE="${FRONTEND_IMAGE:-}"
 AI_IMAGE="${AI_IMAGE:-}"
+SAGEMAKER_ENDPOINT_NAME="${SAGEMAKER_ENDPOINT_NAME:-internship-qwen3-4b}"
 DYNAMODB_USERS_TABLE="${DYNAMODB_USERS_TABLE:-ChatUsers}"
 DYNAMODB_GROUPS_TABLE="${DYNAMODB_GROUPS_TABLE:-ChatGroups}"
 DYNAMODB_MESSAGES_TABLE="${DYNAMODB_MESSAGES_TABLE:-ChatMessages}"
+PROCESSING_WORKER_ENABLED="${PROCESSING_WORKER_ENABLED:-false}"
 
 case "${ENABLE_ALB_INGRESS}" in
   true|false)
@@ -117,7 +119,9 @@ if [[ -n "${FRONTEND_IMAGE}" ]]; then
 fi
 
 if [[ -n "${AI_IMAGE}" ]]; then
-  sed "s|image: internship-ai-service:local|image: ${AI_IMAGE}|g" \
+  sed \
+    -e "s|image: internship-ai-service:local|image: ${AI_IMAGE}|g" \
+    -e "s|value: internship-qwen3-4b|value: ${SAGEMAKER_ENDPOINT_NAME}|g" \
     k8s/app/ai-service.yaml > "${tmp_dir}/ai-service.yaml"
 fi
 

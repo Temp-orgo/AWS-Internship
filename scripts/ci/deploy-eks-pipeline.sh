@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds backend/chat images, pushes them to ECR, and optionally deploys to EKS.
+# Builds backend/chat images, optionally builds the AI adapter image, pushes
+# them to ECR, and optionally deploys to EKS.
 #
 # Required for image build/push:
 #   ECR_REGISTRY, ECR_REPOSITORY_BACKEND, ECR_REPOSITORY_CHAT,
@@ -7,6 +8,8 @@
 #
 # Optional:
 #   DEPLOY_EKS=false|true        Defaults to false.
+#   AI_DEPLOY_ENABLED=false|true Defaults to false.
+#   ECR_REPOSITORY_AI            Required when AI_DEPLOY_ENABLED=true.
 #   BUILD_IMAGE_SCRIPT=<path>    Overrides helper script discovery.
 #
 # Required only when DEPLOY_EKS=true:
@@ -31,6 +34,20 @@ for name in \
 done
 
 DEPLOY_EKS="${DEPLOY_EKS:-false}"
+AI_DEPLOY_ENABLED="${AI_DEPLOY_ENABLED:-false}"
+
+case "${AI_DEPLOY_ENABLED}" in
+  true|false)
+    ;;
+  *)
+    echo "AI_DEPLOY_ENABLED must be 'true' or 'false', got '${AI_DEPLOY_ENABLED}'." >&2
+    exit 1
+    ;;
+esac
+
+if [[ "${AI_DEPLOY_ENABLED}" == "true" ]]; then
+  require_env ECR_REPOSITORY_AI
+fi
 
 if [[ -n "${BUILD_IMAGE_SCRIPT:-}" ]]; then
   build_script="$BUILD_IMAGE_SCRIPT"
@@ -69,6 +86,18 @@ bash "$build_script" \
   ./chat-service \
   CHAT_IMAGE
 
+if [[ "${AI_DEPLOY_ENABLED}" == "true" ]]; then
+  AI_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY_AI}:${GITHUB_SHA}"
+  echo "==> Building and pushing AI adapter image"
+  docker build \
+    --file Dockerfile.ai-service \
+    --tag "$AI_IMAGE" \
+    .
+
+  docker push "$AI_IMAGE"
+  export AI_IMAGE
+fi
+
 # Keep one immutable image tag across build, ECR verification, and EKS manifests.
 export BACKEND_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY_BACKEND}:${GITHUB_SHA}"
 export CHAT_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY_CHAT}:${GITHUB_SHA}"
@@ -78,11 +107,17 @@ if [[ -n "${GITHUB_ENV:-}" ]]; then
   {
     echo "BACKEND_IMAGE=$BACKEND_IMAGE"
     echo "CHAT_IMAGE=$CHAT_IMAGE"
+    if [[ -n "${AI_IMAGE:-}" ]]; then
+      echo "AI_IMAGE=$AI_IMAGE"
+    fi
   } >> "$GITHUB_ENV"
 fi
 
 echo "==> Backend image: $BACKEND_IMAGE"
 echo "==> Chat image: $CHAT_IMAGE"
+if [[ -n "${AI_IMAGE:-}" ]]; then
+  echo "==> AI adapter image: $AI_IMAGE"
+fi
 
 if [[ "$DEPLOY_EKS" != "true" ]]; then
   echo "==> DEPLOY_EKS=$DEPLOY_EKS; images were pushed, EKS deployment skipped"

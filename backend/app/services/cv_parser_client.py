@@ -43,10 +43,17 @@ async def parse_cv_document(document_text: str) -> dict:
     """
     settings = get_settings()
     url = f"{settings.AI_SERVICE_BASE_URL.rstrip('/')}/parse-cv"
+    headers = {}
+    if settings.AI_SERVICE_API_KEY:
+        headers["X-AI-Service-Key"] = settings.AI_SERVICE_API_KEY
 
     try:
         async with httpx.AsyncClient(timeout=settings.AI_SERVICE_PARSE_TIMEOUT_SECONDS) as client:
-            response = await client.post(url, json={"document_text": document_text})
+            response = await client.post(
+                url,
+                json={"document_text": document_text},
+                headers=headers,
+            )
 
             if response.status_code == 503:
                 raise AICVParserUnavailableError(

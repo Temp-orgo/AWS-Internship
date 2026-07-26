@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeQwenEndpoint",
+      "Effect": "Allow",
+      "Action": "sagemaker:InvokeEndpoint",
+      "Resource": "arn:aws:sagemaker:ap-southeast-1:REPLACE_ACCOUNT_ID:endpoint/internship-qwen3-4b"
+    }
+  ]
+}
