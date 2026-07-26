@@ -6,13 +6,16 @@ repos:
     hooks:
       - id: trailing-whitespace
         exclude: ^repomix-output\.xml$
+
       - id: end-of-file-fixer
         exclude: ^repomix-output\.xml$
+
       - id: check-merge-conflict
+
       - id: check-added-large-files
-        entry: python -m pre_commit_hooks.check_added_large_files
         args: ["--maxkb=1000"]
+
       - id: check-json
+
       - id: check-yaml
-        entry: python -m pre_commit_hooks.check_yaml
         args: ["--allow-multiple-documents"]
