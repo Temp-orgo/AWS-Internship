@@ -145,6 +145,7 @@ jobs:
           AWS_REGION: ${{ vars.AWS_REGION }}
           EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
           DEPLOY_EKS: ${{ vars.EKS_DEPLOY_ENABLED == 'true' && 'true' || 'false' }}
+          ENABLE_ALB_INGRESS: ${{ vars.ENABLE_ALB_INGRESS }}
 
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}

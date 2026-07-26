@@ -54,10 +54,6 @@ jobs:
     env:
       PYTHONPATH: ${{ github.workspace }}/backend
       MYPYPATH: ${{ github.workspace }}/backend
-      DATABASE_URL: sqlite:///./test.db
-      SECRET_KEY: test-secret
-      STORAGE_BACKEND: local
-      LOCAL_UPLOAD_DIR: .test_uploads
       ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12
       HADOLINT_IMAGE: hadolint/hadolint:v2.14.0
       KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0
@@ -89,6 +85,11 @@ jobs:
       - name: Backend checks
         id: backend
         continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SECRET_KEY: test-secret-key
+          STORAGE_BACKEND: local
+          LOCAL_UPLOAD_DIR: ${{ github.workspace }}/backend/uploads
         run: bash scripts/backend.sh
 
       - name: Chat service checks
@@ -135,6 +136,12 @@ jobs:
         id: smoke
         if: github.actor != 'dependabot[bot]'
         continue-on-error: true
+        env:
+          DATABASE_URL: postgresql+psycopg2://postgres:postgres@db:5432/internship_tracker
+          SECRET_KEY: smoke-test-secret-key-at-least-32-characters
+          STORAGE_BACKEND: local
+          LOCAL_UPLOAD_DIR: /tmp/internship-uploads
+          REDIS_URL: redis://redis:6379/0
         run: bash scripts/ci/smoke-test.sh
 
       - name: Upload Compose diagnostics
@@ -218,6 +225,7 @@ jobs:
 
       EKS_DEPLOY_ENABLED: ${{ vars.EKS_DEPLOY_ENABLED }}
       FRONTEND_DEPLOY_ENABLED: ${{ vars.FRONTEND_DEPLOY_ENABLED }}
+      ENABLE_ALB_INGRESS: ${{ vars.ENABLE_ALB_INGRESS }}
 
       FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
       CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}

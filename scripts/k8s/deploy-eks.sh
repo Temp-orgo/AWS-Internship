@@ -10,16 +10,38 @@ set -euo pipefail
 : "${OUTBOX_QUEUE_URL:?OUTBOX_QUEUE_URL is required}"
 
 NAMESPACE="${K8S_NAMESPACE:-internship}"
-FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://app.example.com}"
-API_HOST="${API_HOST:-api.example.com}"
-CHAT_HOST="${CHAT_HOST:-realtime.example.com}"
-APP_HOST="${APP_HOST:-app.example.com}"
+FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-http://localhost:5173}"
+API_HOST="${API_HOST:-}"
+CHAT_HOST="${CHAT_HOST:-}"
+APP_HOST="${APP_HOST:-}"
+ENABLE_ALB_INGRESS="${ENABLE_ALB_INGRESS:-false}"
+INGRESS_MANIFEST="${INGRESS_MANIFEST:-k8s/eks/ingress-alb.yaml}"
 AI_SERVICE_BASE_URL="${AI_SERVICE_BASE_URL:-http://ai-service:8010}"
 FRONTEND_IMAGE="${FRONTEND_IMAGE:-}"
 AI_IMAGE="${AI_IMAGE:-}"
 DYNAMODB_USERS_TABLE="${DYNAMODB_USERS_TABLE:-ChatUsers}"
 DYNAMODB_GROUPS_TABLE="${DYNAMODB_GROUPS_TABLE:-ChatGroups}"
 DYNAMODB_MESSAGES_TABLE="${DYNAMODB_MESSAGES_TABLE:-ChatMessages}"
+
+case "${ENABLE_ALB_INGRESS}" in
+  true|false)
+    ;;
+  *)
+    echo "ENABLE_ALB_INGRESS must be 'true' or 'false', got '${ENABLE_ALB_INGRESS}'." >&2
+    exit 1
+    ;;
+esac
+
+if [[ -n "${FRONTEND_IMAGE}" ]]; then
+  : "${API_HOST:?API_HOST is required when FRONTEND_IMAGE is set}"
+  : "${CHAT_HOST:?CHAT_HOST is required when FRONTEND_IMAGE is set}"
+  : "${APP_HOST:?APP_HOST is required when FRONTEND_IMAGE is set}"
+fi
+
+if [[ "${ENABLE_ALB_INGRESS}" == "true" && ! -f "${INGRESS_MANIFEST}" ]]; then
+  echo "ENABLE_ALB_INGRESS=true but INGRESS_MANIFEST does not exist: ${INGRESS_MANIFEST}" >&2
+  exit 1
+fi
 
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
@@ -92,21 +114,12 @@ if [[ -n "${FRONTEND_IMAGE}" ]]; then
     -e "s|http://api.internship.localhost:8080|https://${API_HOST}|g" \
     -e "s|http://chat.internship.localhost:8080|https://${CHAT_HOST}|g" \
     k8s/app/frontend.yaml > "${tmp_dir}/frontend.yaml"
-
-  sed \
-    -e "s|app.example.com|${APP_HOST}|g" \
-    k8s/eks/ingress-frontend-alb.yaml > "${tmp_dir}/ingress-frontend-alb.yaml"
 fi
 
 if [[ -n "${AI_IMAGE}" ]]; then
   sed "s|image: internship-ai-service:local|image: ${AI_IMAGE}|g" \
     k8s/app/ai-service.yaml > "${tmp_dir}/ai-service.yaml"
 fi
-
-sed \
-  -e "s|api.example.com|${API_HOST}|g" \
-  -e "s|realtime.example.com|${CHAT_HOST}|g" \
-  k8s/eks/ingress-alb.yaml > "${tmp_dir}/ingress-alb.yaml"
 
 kubectl apply -f "${tmp_dir}/configmap.yaml"
 
@@ -127,9 +140,11 @@ if [[ -n "${AI_IMAGE}" ]]; then
   kubectl apply -f "${tmp_dir}/ai-service.yaml"
 fi
 kubectl apply -f k8s/app/autoscaling.yaml
-kubectl apply -f "${tmp_dir}/ingress-alb.yaml"
-if [[ -n "${FRONTEND_IMAGE}" ]]; then
-  kubectl apply -f "${tmp_dir}/ingress-frontend-alb.yaml"
+
+if [[ "${ENABLE_ALB_INGRESS}" == "true" ]]; then
+  kubectl apply -f "${INGRESS_MANIFEST}"
+else
+  echo "==> ENABLE_ALB_INGRESS=false; skipping ALB Ingress manifests"
 fi
 
 if kubectl api-resources | grep -q '^servicemonitors'; then

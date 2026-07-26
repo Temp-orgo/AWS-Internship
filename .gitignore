@@ -40,3 +40,4 @@ ai_service/evaluation/results/
 backend/.venv/
 backend/*.db
 .gemini/
+.tmp/
