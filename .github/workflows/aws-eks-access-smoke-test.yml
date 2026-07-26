@@ -1,0 +1,54 @@
+name: AWS EKS Access Smoke Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  verify-eks-access:
+    name: Verify GitHub role access to EKS
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: eks-smoke-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Verify assumed AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Configure kubeconfig
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          aws eks update-kubeconfig \
+            --name "${{ vars.EKS_CLUSTER_NAME }}" \
+            --region "${{ vars.AWS_REGION }}"
+
+      - name: Verify Kubernetes permissions and nodes
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "get nodes: $(kubectl auth can-i get nodes)"
+          echo "create namespaces: $(kubectl auth can-i create namespaces)"
+          echo "create deployments: $(kubectl auth can-i create deployments.apps --namespace internship)"
+          echo "create jobs: $(kubectl auth can-i create jobs.batch --namespace internship)"
+
+          test "$(kubectl auth can-i get nodes)" = "yes"
+          test "$(kubectl auth can-i create namespaces)" = "yes"
+          test "$(kubectl auth can-i create deployments.apps --namespace internship)" = "yes"
+          test "$(kubectl auth can-i create jobs.batch --namespace internship)" = "yes"
+
+          kubectl get nodes -o wide
+          kubectl get pods --namespace kube-system
