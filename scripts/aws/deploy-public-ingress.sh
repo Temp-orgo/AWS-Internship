@@ -7,6 +7,7 @@ INGRESS_MANIFEST="${INGRESS_MANIFEST:-k8s/eks/ingress-alb-no-domain.yaml}"
 INGRESS_NAME="${INGRESS_NAME:-internship-public}"
 ALB_WAIT_SECONDS="${ALB_WAIT_SECONDS:-600}"
 ALB_CONTROLLER_WAIT_SECONDS="${ALB_CONTROLLER_WAIT_SECONDS:-300}"
+ALB_HEALTH_WAIT_SECONDS="${ALB_HEALTH_WAIT_SECONDS:-600}"
 ALB_INGRESS_APPLY_RETRIES="${ALB_INGRESS_APPLY_RETRIES:-6}"
 
 diagnostics() {
@@ -92,6 +93,40 @@ apply_ingress_with_retry() {
   done
 }
 
+smoke_test_alb_health_paths() {
+  local alb_dns="$1"
+  local end_at
+  local api_ready="false"
+  local chat_ready="false"
+
+  echo "==> Smoke testing ALB health paths"
+  end_at=$((SECONDS + ALB_HEALTH_WAIT_SECONDS))
+
+  while (( SECONDS < end_at )); do
+    if [[ "$api_ready" != "true" ]] &&
+      curl -fsS --connect-timeout 5 --max-time 15 "http://${alb_dns}/api/health/ready" >/dev/null; then
+      api_ready="true"
+      echo "==> API health path is reachable"
+    fi
+
+    if [[ "$chat_ready" != "true" ]] &&
+      curl -fsS --connect-timeout 5 --max-time 15 "http://${alb_dns}/chat/health/ready" >/dev/null; then
+      chat_ready="true"
+      echo "==> Chat health path is reachable"
+    fi
+
+    if [[ "$api_ready" == "true" && "$chat_ready" == "true" ]]; then
+      return 0
+    fi
+
+    echo "Waiting for ALB health paths (api=${api_ready}, chat=${chat_ready})..."
+    sleep 15
+  done
+
+  echo "Timed out waiting for ALB health paths (api=${api_ready}, chat=${chat_ready})." >&2
+  return 1
+}
+
 echo "==> Verifying backend and chat rollouts before exposing public ingress"
 kubectl rollout status deployment/backend -n "$NAMESPACE" --timeout=300s
 kubectl rollout status deployment/chat-service -n "$NAMESPACE" --timeout=300s
@@ -120,9 +155,7 @@ fi
 
 echo "==> ALB DNS: ${alb_dns}"
 
-echo "==> Smoke testing ALB health paths"
-curl -fsS "http://${alb_dns}/api/health/ready" >/dev/null
-curl -fsS "http://${alb_dns}/chat/health/ready" >/dev/null
+smoke_test_alb_health_paths "$alb_dns"
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "ALB_DNS=${alb_dns}" >> "$GITHUB_OUTPUT"
