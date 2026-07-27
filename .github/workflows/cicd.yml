@@ -29,6 +29,8 @@ on:
         type: choice
         options:
           - validate
+          - deploy
+          - rollout
           - restore-compute
           - deploy-app
           - deploy-public
@@ -50,6 +52,9 @@ env:
 jobs:
   validate:
     name: Validate
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.mode != 'rollout'
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -209,7 +214,7 @@ jobs:
     if: >-
       always() &&
       github.event_name == 'workflow_dispatch' &&
-      (inputs.mode == 'deploy-app' || inputs.mode == 'full') &&
+      (inputs.mode == 'deploy' || inputs.mode == 'deploy-app' || inputs.mode == 'full') &&
       needs.validate.result == 'success' &&
       (needs.restore-compute.result == 'success' || needs.restore-compute.result == 'skipped')
     runs-on: ubuntu-latest
@@ -273,7 +278,7 @@ jobs:
     if: >-
       always() &&
       github.event_name == 'workflow_dispatch' &&
-      (inputs.mode == 'deploy-app' || inputs.mode == 'full') &&
+      (inputs.mode == 'deploy' || inputs.mode == 'deploy-app' || inputs.mode == 'full') &&
       needs.validate.result == 'success' &&
       needs.build-images.result == 'success' &&
       (needs.restore-compute.result == 'success' || needs.restore-compute.result == 'skipped')
@@ -541,6 +546,50 @@ jobs:
         shell: bash
         run: bash scripts/ci/deploy-frontend.sh
 
+  rollout-eks:
+    name: Rollout EKS Workloads
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.mode == 'rollout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+
+    outputs:
+      rollout_ready: ${{ steps.rollout.outputs.ROLLOUT_READY }}
+      sagemaker_status: ${{ steps.rollout.outputs.SAGEMAKER_STATUS }}
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'internship-prod' }}
+      K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'internship' }}
+      AI_DEPLOY_ENABLED: ${{ vars.AI_DEPLOY_ENABLED || 'false' }}
+      PROCESSING_WORKER_ENABLED: ${{ vars.PROCESSING_WORKER_ENABLED || 'false' }}
+      PROCESSING_WORKER_REPLICAS: ${{ vars.PROCESSING_WORKER_REPLICAS || '1' }}
+      SAGEMAKER_ENDPOINT_NAME: ${{ vars.SAGEMAKER_ENDPOINT_NAME || 'internship-qwen3-4b' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          role-session-name: rollout-eks-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v5
+
+      - name: Rollout existing workloads
+        id: rollout
+        shell: bash
+        run: bash scripts/aws/rollout-eks-workloads.sh
+
   production-summary:
     name: Production Summary
     needs:
@@ -551,6 +600,7 @@ jobs:
       - deploy-public
       - ensure-cloudfront
       - deploy-frontend
+      - rollout-eks
     if: always()
     runs-on: ubuntu-latest
 
@@ -571,6 +621,8 @@ jobs:
           ALB_DNS: ${{ needs.deploy-public.outputs.alb_dns || vars.ALB_DNS }}
           CLOUDFRONT_DOMAIN: ${{ needs.ensure-cloudfront.outputs.cloudfront_domain }}
           FRONTEND_DEPLOY_ENABLED: ${{ vars.FRONTEND_DEPLOY_ENABLED || 'false' }}
+          ROLLOUT_READY: ${{ needs.rollout-eks.outputs.rollout_ready }}
+          ROLLOUT_SAGEMAKER_STATUS: ${{ needs.rollout-eks.outputs.sagemaker_status }}
         run: |
           {
             echo "## Production workflow summary"
@@ -586,8 +638,10 @@ jobs:
             echo "| Chat image | ${CHAT_IMAGE:-not-built} |"
             echo "| AI image | ${AI_IMAGE:-not-built-or-disabled} |"
             echo "| Deployment readiness | ${{ needs.deploy-app.outputs.app_ready || 'not-run' }} |"
+            echo "| Rollout readiness | ${ROLLOUT_READY:-not-run} |"
             echo "| Worker enabled | ${WORKER_ENABLED} |"
             echo "| SageMaker endpoint | ${SAGEMAKER_ENDPOINT_NAME} |"
+            echo "| SageMaker rollout status | ${ROLLOUT_SAGEMAKER_STATUS:-not-checked} |"
             echo "| ALB DNS | ${ALB_DNS:-not-created-or-not-provided} |"
             echo "| CloudFront domain | ${CLOUDFRONT_DOMAIN:-not-created-or-not-provided} |"
             if [[ -n "${CLOUDFRONT_DOMAIN:-}" && "${FRONTEND_DEPLOY_ENABLED}" == "true" ]]; then
@@ -607,6 +661,7 @@ jobs:
             echo "| deploy-public | ${{ needs.deploy-public.result }} |"
             echo "| ensure-cloudfront | ${{ needs.ensure-cloudfront.result }} |"
             echo "| deploy-frontend | ${{ needs.deploy-frontend.result }} |"
+            echo "| rollout-eks | ${{ needs.rollout-eks.result }} |"
             echo
             echo "### Remaining gates"
             echo
