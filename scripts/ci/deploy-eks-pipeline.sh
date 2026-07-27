@@ -88,6 +88,12 @@ bash "$build_script" \
 
 if [[ "${AI_DEPLOY_ENABLED}" == "true" ]]; then
   AI_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY_AI}:${GITHUB_SHA}"
+  echo "==> Verifying ECR repository ${ECR_REPOSITORY_AI}"
+  aws ecr describe-repositories \
+    --region "$AWS_REGION" \
+    --repository-names "$ECR_REPOSITORY_AI" \
+    >/dev/null
+
   echo "==> Building and pushing AI adapter image"
   docker build \
     --file Dockerfile.ai-service \
@@ -111,6 +117,15 @@ if [[ -n "${GITHUB_ENV:-}" ]]; then
       echo "AI_IMAGE=$AI_IMAGE"
     fi
   } >> "$GITHUB_ENV"
+fi
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  {
+    echo "BACKEND_IMAGE=$BACKEND_IMAGE"
+    echo "CHAT_IMAGE=$CHAT_IMAGE"
+    if [[ -n "${AI_IMAGE:-}" ]]; then
+      echo "AI_IMAGE=$AI_IMAGE"
+    fi
+  } >> "$GITHUB_OUTPUT"
 fi
 
 echo "==> Backend image: $BACKEND_IMAGE"

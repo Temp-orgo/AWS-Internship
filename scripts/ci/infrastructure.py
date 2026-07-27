@@ -85,7 +85,12 @@ def validate_compose() -> None:
 
 
 def lint_dockerfiles() -> None:
-    dockerfiles = git_files(":(glob)**/Dockerfile", ":(glob)**/*.Dockerfile")
+    dockerfiles = git_files(
+        "Dockerfile*",
+        ":(glob)**/Dockerfile",
+        ":(glob)**/Dockerfile.*",
+        ":(glob)**/*.Dockerfile",
+    )
     if not dockerfiles:
         print("No Dockerfiles found.")
         return

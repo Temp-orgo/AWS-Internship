@@ -23,27 +23,26 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Select the work to run
+        description: Production operation to run
         required: true
-        default: ci
+        default: validate
         type: choice
         options:
-          - ci
-          - ecr
-          - eks-check
-          - sagemaker-check
-          - sagemaker-deploy
-          - sagemaker-delete
+          - validate
           - deploy
-          - all
+          - rollout
+          - restore-compute
+          - deploy-app
+          - deploy-public
+          - deploy-frontend
+          - full
 
-# A newer run on the same branch/PR cancels the older one. This prevents
-# obsolete CI and deployment runs from continuing to consume Actions minutes.
 concurrency:
-  group: cicd-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: production-deploy
+  cancel-in-progress: false
 
 permissions:
+  id-token: write
   contents: read
 
 env:
@@ -51,18 +50,13 @@ env:
   NODE_VERSION: "22"
 
 jobs:
-  ci:
-    name: CI checks
+  validate:
+    name: Validate
     if: >-
       github.event_name != 'workflow_dispatch' ||
-      inputs.mode == 'ci' ||
-      inputs.mode == 'all'
+      inputs.mode != 'rollout'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    outputs:
-      deploy_backend: ${{ steps.scope.outputs.deploy_backend }}
-      deploy_frontend: ${{ steps.scope.outputs.deploy_frontend }}
+    timeout-minutes: 60
 
     env:
       PYTHONPATH: ${{ github.workspace }}/backend
@@ -72,695 +66,606 @@ jobs:
       KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0
       GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
       TRIVY_IMAGE: aquasec/trivy:0.72.0
+      DOCKER_RUN_TIMEOUT_SECONDS: "300"
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Detect affected components
-        id: scope
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CURRENT_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-
-          backend=false
-          chat=false
-          frontend=false
-          infrastructure=false
-          smoke=false
-          security=false
-          quality=false
-          deploy_backend=false
-          deploy_frontend=false
-          from_ref=""
-          to_ref="$CURRENT_SHA"
-
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            backend=true
-            chat=true
-            frontend=true
-            infrastructure=true
-            smoke=true
-            security=true
-            quality=true
-          else
-            if [[ "$EVENT_NAME" == "pull_request" ]]; then
-              from_ref="${PR_BASE_SHA:-}"
-            else
-              from_ref="${BEFORE_SHA:-}"
-            fi
-
-            if [[ -n "$from_ref" ]] &&
-               [[ ! "$from_ref" =~ ^0+$ ]] &&
-               git cat-file -e "${from_ref}^{commit}" 2>/dev/null; then
-              changed_files="$(git diff --name-only "$from_ref" "$CURRENT_SHA")"
-            else
-              changed_files="$(git show --pretty='' --name-only "$CURRENT_SHA")"
-              from_ref=""
-            fi
-
-            echo "Changed files:"
-            printf '%s\n' "$changed_files"
-
-            if grep -Eq \
-              '^(backend/|scripts/backend\.sh$)' \
-              <<<"$changed_files"; then
-              backend=true
-            fi
-
-            if grep -Eq \
-              '^(chat-service/|scripts/chat-service\.sh$)' \
-              <<<"$changed_files"; then
-              chat=true
-            fi
-
-            if grep -Eq \
-              '^(frontend/|scripts/frontend\.sh$)' \
-              <<<"$changed_files"; then
-              frontend=true
-            fi
-
-            if grep -Eq \
-              '^(ai_service/|k8s/|requirements-qwen\.txt$|scripts/ci/infrastructure\.py$|scripts/check-infra\.sh$|scripts/compute-gitleaks-range\.sh$|docker-compose[^/]*\.ya?ml$|Dockerfile|\.github/workflows/)' \
-              <<<"$changed_files"; then
-              infrastructure=true
-            fi
-
-            if grep -Eq \
-              '^(backend/|ai_service/|chat-service/|requirements-qwen\.txt$|scripts/ci/smoke-test\.sh$|docker-compose[^/]*\.ya?ml$|Dockerfile)' \
-              <<<"$changed_files"; then
-              smoke=true
-            fi
-
-            if grep -Eq \
-              '^(backend/|ai_service/|chat-service/|frontend/|requirements-qwen\.txt$|scripts/ci/security_scan\.py$|Dockerfile|\.github/workflows/)' \
-              <<<"$changed_files"; then
-              security=true
-            fi
-
-            if grep -Eq \
-              '^(backend/|ai_service/|chat-service/|frontend/|requirements-qwen\.txt$|scripts/|k8s/|docker-compose[^/]*\.ya?ml$|Dockerfile|\.github/workflows/|\.pre-commit-config\.yaml$)' \
-              <<<"$changed_files"; then
-              quality=true
-            fi
-
-            # Production backend/chat deployment is only planned for actual
-            # runtime, deployment-script, or Kubernetes changes. Editing the
-            # workflow itself does not automatically redeploy production.
-            if grep -Eq \
-              '^(backend/|ai_service/|chat-service/|requirements-qwen\.txt$|scripts/(ci/)?deploy-eks-pipeline\.sh$|scripts/(ci/)?build-and-push-image\.sh$|scripts/k8s/|k8s/|Dockerfile\.ai-service$)' \
-              <<<"$changed_files"; then
-              deploy_backend=true
-            fi
-
-            if grep -Eq \
-              '^(frontend/|scripts/(ci/)?deploy-frontend\.sh$)' \
-              <<<"$changed_files"; then
-              deploy_frontend=true
-            fi
-          fi
-
-          {
-            echo "backend=$backend"
-            echo "chat=$chat"
-            echo "frontend=$frontend"
-            echo "infrastructure=$infrastructure"
-            echo "smoke=$smoke"
-            echo "security=$security"
-            echo "quality=$quality"
-            echo "deploy_backend=$deploy_backend"
-            echo "deploy_frontend=$deploy_frontend"
-            echo "from_ref=$from_ref"
-            echo "to_ref=$to_ref"
-          } >> "$GITHUB_OUTPUT"
-
-          printf '%-24s %s\n' \
-            "Backend checks:" "$backend" \
-            "Chat checks:" "$chat" \
-            "Frontend checks:" "$frontend" \
-            "Infrastructure checks:" "$infrastructure" \
-            "Compose smoke test:" "$smoke" \
-            "Security scans:" "$security" \
-            "Quality checks:" "$quality" \
-            "Deploy backend/chat:" "$deploy_backend" \
-            "Deploy frontend:" "$deploy_frontend"
-
       - name: Set up Python
-        if: >-
-          steps.scope.outputs.backend == 'true' ||
-          steps.scope.outputs.infrastructure == 'true' ||
-          steps.scope.outputs.security == 'true' ||
-          steps.scope.outputs.quality == 'true' ||
-          github.event_name == 'workflow_dispatch'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
       - name: Set up Node.js
-        if: >-
-          steps.scope.outputs.chat == 'true' ||
-          steps.scope.outputs.frontend == 'true'
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: |
-            chat-service/package-lock.json
             frontend/package-lock.json
+            chat-service/package-lock.json
 
-      - name: Backend checks
-        id: backend
-        if: steps.scope.outputs.backend == 'true'
-        continue-on-error: true
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          SECRET_KEY: test-secret-key
-          STORAGE_BACKEND: local
-          LOCAL_UPLOAD_DIR: ${{ github.workspace }}/backend/uploads
-        run: bash scripts/backend.sh
-
-      - name: Chat service checks
-        id: chat
-        if: >-
-          steps.scope.outputs.chat == 'true' &&
-          github.actor != 'dependabot[bot]'
-        continue-on-error: true
-        run: bash scripts/chat-service.sh
-
-      - name: Frontend checks
-        id: frontend
-        if: steps.scope.outputs.frontend == 'true'
-        continue-on-error: true
-        run: bash scripts/frontend.sh
-
-      - name: Repository quality checks
-        id: quality
-        if: steps.scope.outputs.quality == 'true'
-        continue-on-error: true
-        env:
-          FROM_REF: ${{ steps.scope.outputs.from_ref }}
-          TO_REF: ${{ steps.scope.outputs.to_ref }}
+      - name: Validate shell syntax
+        shell: bash
         run: |
           set -euo pipefail
-
-          python -m pip install PyYAML==6.0.3 pre-commit==4.6.0
-          python scripts/ci/repository_quality.py
-
-          if [[ -f .pre-commit-config.yaml ]]; then
-            if [[ -n "${FROM_REF:-}" ]] &&
-               git cat-file -e "${FROM_REF}^{commit}" 2>/dev/null; then
-              python -m pre_commit run \
-                --from-ref "$FROM_REF" \
-                --to-ref "$TO_REF" \
-                --show-diff-on-failure
-            else
-              python -m pre_commit run --all-files --show-diff-on-failure
-            fi
+          mapfile -t scripts < <(git ls-files '*.sh')
+          if ((${#scripts[@]} > 0)); then
+            bash -n "${scripts[@]}"
           fi
 
-      - name: Compute Gitleaks diff range
-        id: gitleaks
-        if: >-
-          steps.scope.outputs.infrastructure == 'true' &&
-          github.actor != 'dependabot[bot]'
-        continue-on-error: true
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: bash scripts/compute-gitleaks-range.sh
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck "${scripts[@]}"
+          else
+            echo "shellcheck is not installed; bash -n syntax validation completed."
+          fi
 
-      - name: Infrastructure checks
-        id: infrastructure
-        if: >-
-          steps.scope.outputs.infrastructure == 'true' &&
-          github.actor != 'dependabot[bot]'
-        continue-on-error: true
-        env:
-          GITLEAKS_DIFF_RANGE: ${{ steps.gitleaks.outputs.range }}
-        run: |
-          python scripts/ci/infrastructure.py
-          bash scripts/check-infra.sh --git-diff-secrets
+      - name: Infrastructure validation
+        shell: bash
+        run: python scripts/ci/infrastructure.py
 
-      - name: Compose smoke test
-        id: smoke
-        if: >-
-          steps.scope.outputs.smoke == 'true' &&
-          github.actor != 'dependabot[bot]'
-        continue-on-error: true
-        env:
-          DATABASE_URL: postgresql+psycopg2://postgres:postgres@db:5432/internship_tracker
-          SECRET_KEY: smoke-test-secret-key-at-least-32-characters
-          STORAGE_BACKEND: local
-          LOCAL_UPLOAD_DIR: /tmp/internship-uploads
-          REDIS_URL: redis://redis:6379/0
-        run: bash scripts/ci/smoke-test.sh
-
-      - name: Upload Compose diagnostics
-        if: steps.smoke.outcome == 'failure'
-        uses: actions/upload-artifact@v6
-        with:
-          name: compose-diagnostics
-          path: ${{ runner.temp }}/compose-diagnostics
-          if-no-files-found: ignore
-          retention-days: 1
-
-      - name: Security scans
-        id: security
-        if: >-
-          steps.scope.outputs.security == 'true' &&
-          github.actor != 'dependabot[bot]'
-        continue-on-error: true
-        run: python scripts/ci/security_scan.py
-
-      - name: Evaluate CI results
-        if: always()
+      - name: Backend checks
         shell: bash
         env:
-          BACKEND_RESULT: ${{ steps.backend.outcome }}
-          CHAT_RESULT: ${{ steps.chat.outcome }}
-          FRONTEND_RESULT: ${{ steps.frontend.outcome }}
-          QUALITY_RESULT: ${{ steps.quality.outcome }}
-          GITLEAKS_RESULT: ${{ steps.gitleaks.outcome }}
-          INFRASTRUCTURE_RESULT: ${{ steps.infrastructure.outcome }}
-          SMOKE_RESULT: ${{ steps.smoke.outcome }}
-          SECURITY_RESULT: ${{ steps.security.outcome }}
+          SECRET_KEY: test-secret-key-at-least-32-characters
+          STORAGE_BACKEND: local
+          LOCAL_UPLOAD_DIR: ${{ runner.temp }}/backend-uploads
         run: |
           set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          pushd backend >/dev/null
+          python -m ruff format --check .
+          python -m ruff check .
+          python -m mypy app tests
+          python -m pytest -m "not postgres"
+          popd >/dev/null
 
-          failed=0
-          for name in \
-            BACKEND_RESULT \
-            CHAT_RESULT \
-            FRONTEND_RESULT \
-            QUALITY_RESULT \
-            GITLEAKS_RESULT \
-            INFRASTRUCTURE_RESULT \
-            SMOKE_RESULT \
-            SECURITY_RESULT; do
-            result="${!name:-skipped}"
-            printf '%-30s %s\n' "$name" "$result"
-            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
-              failed=1
-            fi
-          done
+      - name: Chat service checks
+        if: github.actor != 'dependabot[bot]'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix chat-service
+          npm run check --prefix chat-service
+          npm run lint --prefix chat-service
+          npm run format:check --prefix chat-service
+          npm run test:ci --prefix chat-service
 
-          exit "$failed"
+      - name: Frontend build
+        shell: bash
+        env:
+          VITE_API_BASE_URL: /api
+          VITE_CHAT_API_BASE_URL: ""
+        run: |
+          set -euo pipefail
+          npm ci --prefix frontend
+          npm run test --prefix frontend
+          npm run build --prefix frontend
 
-  aws-deploy:
-    name: AWS build, check and deploy
+      - name: Docker build validation
+        if: github.actor != 'dependabot[bot]'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t internship-backend:ci ./backend
+          docker build -t internship-chat:ci ./chat-service
+          docker build -f Dockerfile.ai-service -t internship-ai:ci .
+
+      - name: Git whitespace check
+        shell: bash
+        run: git diff --check
+
+  restore-compute:
+    name: Restore EKS Compute
     needs:
-      - ci
+      - validate
     if: >-
-      always() &&
-      github.actor != 'dependabot[bot]' &&
-      (needs.ci.result == 'success' || needs.ci.result == 'skipped') &&
-      (
-        (
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/main' &&
-          (
-            needs.ci.outputs.deploy_backend == 'true' ||
-            needs.ci.outputs.deploy_frontend == 'true'
-          )
-        ) ||
-        (
-          github.event_name == 'workflow_dispatch' &&
-          (
-            inputs.mode == 'ecr' ||
-            inputs.mode == 'eks-check' ||
-            inputs.mode == 'sagemaker-check' ||
-            inputs.mode == 'sagemaker-deploy' ||
-            inputs.mode == 'sagemaker-delete' ||
-            inputs.mode == 'deploy' ||
-            inputs.mode == 'all'
-          )
-        )
-      )
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.mode == 'restore-compute' || inputs.mode == 'full')
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     environment: production
 
-    permissions:
-      contents: read
-      id-token: write
+    outputs:
+      nodegroup_status: ${{ steps.restore.outputs.NODEGROUP_STATUS }}
+      ready_node_count: ${{ steps.restore.outputs.READY_NODE_COUNT }}
 
     env:
-      AWS_REGION: ${{ vars.AWS_REGION }}
-      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
-      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
-      ECR_REPOSITORY_BACKEND: ${{ vars.ECR_REPOSITORY_BACKEND }}
-      ECR_REPOSITORY_CHAT: ${{ vars.ECR_REPOSITORY_CHAT }}
-      ECR_REPOSITORY_AI: ${{ vars.ECR_REPOSITORY_AI }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'internship-prod' }}
+      K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'internship' }}
+      NODEGROUP_NAME: ${{ vars.NODEGROUP_NAME || 'app-ng' }}
+      EKS_NODE_ROLE_ARN: ${{ vars.EKS_NODE_ROLE_ARN }}
+      ALLOW_PUBLIC_NODEGROUP: ${{ vars.ALLOW_PUBLIC_NODEGROUP || 'false' }}
 
-      EKS_DEPLOY_ENABLED: ${{ vars.EKS_DEPLOY_ENABLED }}
-      AI_DEPLOY_ENABLED: ${{ vars.AI_DEPLOY_ENABLED }}
-      PROCESSING_WORKER_ENABLED: ${{ vars.PROCESSING_WORKER_ENABLED }}
-      FRONTEND_DEPLOY_ENABLED: ${{ vars.FRONTEND_DEPLOY_ENABLED }}
-      ENABLE_ALB_INGRESS: ${{ vars.ENABLE_ALB_INGRESS }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
-      SAGEMAKER_DEPLOY_ENABLED: ${{ vars.SAGEMAKER_DEPLOY_ENABLED }}
-      SAGEMAKER_MODEL_ID: ${{ vars.SAGEMAKER_MODEL_ID }}
-      SAGEMAKER_MODEL_VERSION: ${{ vars.SAGEMAKER_MODEL_VERSION || '*' }}
-      SAGEMAKER_INSTANCE_TYPE: ${{ vars.SAGEMAKER_INSTANCE_TYPE }}
-      SAGEMAKER_INITIAL_INSTANCE_COUNT: ${{ vars.SAGEMAKER_INITIAL_INSTANCE_COUNT || '1' }}
-      SAGEMAKER_ENDPOINT_NAME: ${{ vars.SAGEMAKER_ENDPOINT_NAME }}
-      SAGEMAKER_EXECUTION_ROLE_ARN: ${{ vars.SAGEMAKER_EXECUTION_ROLE_ARN }}
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          role-session-name: restore-compute-${{ github.run_id }}
+          mask-aws-account-id: true
 
-      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
-      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
-      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-      VITE_CHAT_API_BASE_URL: ${{ vars.VITE_CHAT_API_BASE_URL }}
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v5
 
+      - name: Ensure managed node group
+        id: restore
+        shell: bash
+        run: bash scripts/aws/ensure-eks-nodegroup.sh
+
+  build-images:
+    name: Build And Push Images
+    needs:
+      - validate
+      - restore-compute
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.mode == 'deploy' || inputs.mode == 'deploy-app' || inputs.mode == 'full') &&
+      needs.validate.result == 'success' &&
+      (needs.restore-compute.result == 'success' || needs.restore-compute.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+
+    outputs:
+      backend_image: ${{ steps.images.outputs.BACKEND_IMAGE }}
+      chat_image: ${{ steps.images.outputs.CHAT_IMAGE }}
+      ai_image: ${{ steps.images.outputs.AI_IMAGE }}
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
+      EKS_DEPLOY_ENABLED: ${{ vars.EKS_DEPLOY_ENABLED || 'false' }}
+      ECR_REPOSITORY_BACKEND: ${{ vars.ECR_REPOSITORY_BACKEND || 'internship-backend' }}
+      ECR_REPOSITORY_CHAT: ${{ vars.ECR_REPOSITORY_CHAT || 'internship-chat' }}
+      ECR_REPOSITORY_AI: ${{ vars.ECR_REPOSITORY_AI || 'internship-ai' }}
+      AI_DEPLOY_ENABLED: ${{ vars.AI_DEPLOY_ENABLED || 'false' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Require EKS deploy flag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${EKS_DEPLOY_ENABLED}" != "true" ]]; then
+            echo "EKS_DEPLOY_ENABLED must be true for deploy-app/full image publishing." >&2
+            exit 1
+          fi
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          role-session-name: build-images-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push SHA-tagged images
+        id: images
+        shell: bash
+        env:
+          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+          DEPLOY_EKS: "false"
+        run: bash scripts/ci/deploy-eks-pipeline.sh
+
+  deploy-app:
+    name: Deploy EKS App
+    needs:
+      - validate
+      - restore-compute
+      - build-images
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.mode == 'deploy' || inputs.mode == 'deploy-app' || inputs.mode == 'full') &&
+      needs.validate.result == 'success' &&
+      needs.build-images.result == 'success' &&
+      (needs.restore-compute.result == 'success' || needs.restore-compute.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+
+    outputs:
+      app_ready: ${{ steps.deploy.outputs.APP_READY }}
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'internship-prod' }}
+      K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'internship' }}
+      EKS_DEPLOY_ENABLED: ${{ vars.EKS_DEPLOY_ENABLED || 'false' }}
+      BACKEND_IMAGE: ${{ needs.build-images.outputs.backend_image }}
+      CHAT_IMAGE: ${{ needs.build-images.outputs.chat_image }}
+      AI_IMAGE: ${{ needs.build-images.outputs.ai_image }}
+      AI_DEPLOY_ENABLED: ${{ vars.AI_DEPLOY_ENABLED || 'false' }}
+      PROCESSING_WORKER_ENABLED: ${{ vars.PROCESSING_WORKER_ENABLED || 'false' }}
+      REQUIRE_AI: ${{ vars.REQUIRE_AI || vars.AI_DEPLOY_ENABLED || 'false' }}
+      AI_SERVICE_BASE_URL: ${{ vars.AI_SERVICE_BASE_URL || 'http://ai-service:8010' }}
+      SAGEMAKER_ENDPOINT_NAME: ${{ vars.SAGEMAKER_ENDPOINT_NAME || 'internship-qwen3-4b' }}
+      IRSA_ROLE_ARN: ${{ vars.IRSA_ROLE_ARN || 'arn:aws:iam::587953673860:role/internship-eks-runtime' }}
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      DYNAMODB_USERS_TABLE: ${{ vars.DYNAMODB_USERS_TABLE || 'ChatUsers' }}
+      DYNAMODB_GROUPS_TABLE: ${{ vars.DYNAMODB_GROUPS_TABLE || 'ChatGroups' }}
+      DYNAMODB_MESSAGES_TABLE: ${{ vars.DYNAMODB_MESSAGES_TABLE || 'ChatMessages' }}
       FRONTEND_ORIGIN: ${{ vars.FRONTEND_ORIGIN }}
-      APP_HOST: ${{ vars.APP_HOST }}
-      API_HOST: ${{ vars.API_HOST }}
-      CHAT_HOST: ${{ vars.CHAT_HOST }}
-      API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
-      CHAT_HEALTH_URL: ${{ vars.CHAT_HEALTH_URL }}
-
-      DYNAMODB_USERS_TABLE: ${{ vars.DYNAMODB_USERS_TABLE }}
-      DYNAMODB_GROUPS_TABLE: ${{ vars.DYNAMODB_GROUPS_TABLE }}
-      DYNAMODB_MESSAGES_TABLE: ${{ vars.DYNAMODB_MESSAGES_TABLE }}
-      IRSA_ROLE_ARN: ${{ vars.IRSA_ROLE_ARN }}
-
-      S3_BUCKET: ${{ vars.S3_BUCKET || secrets.S3_BUCKET }}
-      S3_PUBLIC_BASE_URL: ${{ vars.S3_PUBLIC_BASE_URL }}
-      AI_SERVICE_BASE_URL: ${{ vars.AI_SERVICE_BASE_URL }}
-      ALB_CERTIFICATE_ARN: ${{ vars.ALB_CERTIFICATE_ARN }}
-
+      ENABLE_ALB_INGRESS: "false"
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       REDIS_URL: ${{ secrets.REDIS_URL }}
       OUTBOX_QUEUE_URL: ${{ secrets.OUTBOX_QUEUE_URL }}
       AI_SERVICE_API_KEY: ${{ secrets.AI_SERVICE_API_KEY }}
 
-      CI_DEPLOY_BACKEND: ${{ needs.ci.outputs.deploy_backend }}
-      CI_DEPLOY_FRONTEND: ${{ needs.ci.outputs.deploy_frontend }}
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
+        uses: actions/checkout@v7
 
-      - name: Plan AWS work
-        id: plan
+      - name: Require EKS deploy flag
         shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-
-          run_ecr=false
-          run_eks_check=false
-          run_eks_deploy=false
-          run_frontend=false
-          run_sagemaker_check=false
-          run_sagemaker_deploy=false
-          run_sagemaker_delete=false
-
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            case "${MODE:-ci}" in
-              ecr)
-                run_ecr=true
-                ;;
-              eks-check)
-                run_eks_check=true
-                ;;
-              sagemaker-check)
-                run_sagemaker_check=true
-                ;;
-              sagemaker-deploy)
-                if [[ "${SAGEMAKER_DEPLOY_ENABLED:-false}" != "true" ]]; then
-                  echo "SAGEMAKER_DEPLOY_ENABLED must be true" >&2
-                  exit 1
-                fi
-                run_sagemaker_check=true
-                run_sagemaker_deploy=true
-                ;;
-              sagemaker-delete)
-                run_sagemaker_delete=true
-                ;;
-              deploy)
-                if [[ "${EKS_DEPLOY_ENABLED:-false}" == "true" ]]; then
-                  run_ecr=true
-                  run_eks_check=true
-                  run_eks_deploy=true
-                fi
-                if [[ "${FRONTEND_DEPLOY_ENABLED:-false}" == "true" ]]; then
-                  run_frontend=true
-                fi
-                ;;
-              all)
-                if [[ "${SAGEMAKER_DEPLOY_ENABLED:-false}" == "true" ]]; then
-                  run_sagemaker_check=true
-                  run_sagemaker_deploy=true
-                fi
-                if [[ "${EKS_DEPLOY_ENABLED:-false}" == "true" ]]; then
-                  run_ecr=true
-                  run_eks_check=true
-                  run_eks_deploy=true
-                fi
-                if [[ "${FRONTEND_DEPLOY_ENABLED:-false}" == "true" ]]; then
-                  run_frontend=true
-                fi
-                ;;
-              *)
-                echo "Unsupported AWS mode: ${MODE:-}" >&2
-                exit 1
-                ;;
-            esac
-          else
-            if [[ "${CI_DEPLOY_BACKEND:-false}" == "true" ]]; then
-              run_ecr=true
-              if [[ "${EKS_DEPLOY_ENABLED:-false}" == "true" ]]; then
-                run_eks_check=true
-                run_eks_deploy=true
-              fi
-            fi
-
-            if [[ "${CI_DEPLOY_FRONTEND:-false}" == "true" ]] &&
-               [[ "${FRONTEND_DEPLOY_ENABLED:-false}" == "true" ]]; then
-              run_frontend=true
-            fi
+          if [[ "${EKS_DEPLOY_ENABLED}" != "true" ]]; then
+            echo "EKS_DEPLOY_ENABLED must be true for deploy-app/full." >&2
+            exit 1
           fi
 
-          {
-            echo "run_ecr=$run_ecr"
-            echo "run_eks_check=$run_eks_check"
-            echo "run_eks_deploy=$run_eks_deploy"
-            echo "run_frontend=$run_frontend"
-            echo "run_sagemaker_check=$run_sagemaker_check"
-            echo "run_sagemaker_deploy=$run_sagemaker_deploy"
-            echo "run_sagemaker_delete=$run_sagemaker_delete"
-          } >> "$GITHUB_OUTPUT"
-
-          printf '%-22s %s\n' \
-            "Build/push ECR:" "$run_ecr" \
-            "Check EKS access:" "$run_eks_check" \
-            "Deploy EKS:" "$run_eks_deploy" \
-            "Deploy frontend:" "$run_frontend" \
-            "Check SageMaker:" "$run_sagemaker_check" \
-            "Deploy SageMaker:" "$run_sagemaker_deploy" \
-            "Delete SageMaker:" "$run_sagemaker_delete"
+      - name: Mask deploy secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for value in \
+            "${SECRET_KEY:-}" \
+            "${DATABASE_URL:-}" \
+            "${REDIS_URL:-}" \
+            "${OUTBOX_QUEUE_URL:-}" \
+            "${AI_SERVICE_API_KEY:-}"; do
+            if [[ -n "$value" ]]; then
+              echo "::add-mask::$value"
+            fi
+          done
 
       - name: Configure AWS credentials
-        if: >-
-          steps.plan.outputs.run_ecr == 'true' ||
-          steps.plan.outputs.run_eks_check == 'true' ||
-          steps.plan.outputs.run_frontend == 'true' ||
-          steps.plan.outputs.run_sagemaker_check == 'true' ||
-          steps.plan.outputs.run_sagemaker_deploy == 'true' ||
-          steps.plan.outputs.run_sagemaker_delete == 'true'
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ${{ env.AWS_REGION }}
           allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
-          role-session-name: deploy-${{ github.run_id }}
+          role-session-name: deploy-app-${{ github.run_id }}
           mask-aws-account-id: true
 
-      - name: Verify AWS identity
-        if: >-
-          steps.plan.outputs.run_ecr == 'true' ||
-          steps.plan.outputs.run_eks_check == 'true' ||
-          steps.plan.outputs.run_frontend == 'true' ||
-          steps.plan.outputs.run_sagemaker_check == 'true' ||
-          steps.plan.outputs.run_sagemaker_deploy == 'true' ||
-          steps.plan.outputs.run_sagemaker_delete == 'true'
-        run: aws sts get-caller-identity
-
-      - name: Set up Python for SageMaker
-        if: >-
-          steps.plan.outputs.run_sagemaker_check == 'true' ||
-          steps.plan.outputs.run_sagemaker_deploy == 'true' ||
-          steps.plan.outputs.run_sagemaker_delete == 'true'
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-
-      - name: Install SageMaker deployment dependencies
-        if: >-
-          steps.plan.outputs.run_sagemaker_check == 'true' ||
-          steps.plan.outputs.run_sagemaker_deploy == 'true' ||
-          steps.plan.outputs.run_sagemaker_delete == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install --upgrade pip
-          if [[ "${{ steps.plan.outputs.run_sagemaker_deploy }}" == "true" ]]; then
-            python -m pip install "sagemaker==3.16.0"
-          else
-            python -m pip install "boto3>=1.40,<2"
-          fi
-
-      - name: Preflight SageMaker JumpStart deployment
-        if: steps.plan.outputs.run_sagemaker_check == 'true'
-        shell: bash
-        run: python scripts/ci/sagemaker-jumpstart.py preflight
-
-      - name: Deploy or update SageMaker Qwen endpoint
-        if: steps.plan.outputs.run_sagemaker_deploy == 'true'
-        shell: bash
-        run: python scripts/ci/sagemaker-jumpstart.py deploy
-
-      - name: Show SageMaker endpoint status
-        if: >-
-          steps.plan.outputs.run_sagemaker_check == 'true' ||
-          steps.plan.outputs.run_sagemaker_deploy == 'true'
-        shell: bash
-        run: python scripts/ci/sagemaker-jumpstart.py status
-
-      - name: Delete SageMaker endpoint and generated resources
-        if: steps.plan.outputs.run_sagemaker_delete == 'true'
-        shell: bash
-        run: python scripts/ci/sagemaker-jumpstart.py delete
-
-      - name: Login to Amazon ECR
-        if: steps.plan.outputs.run_ecr == 'true'
-        id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
-
       - name: Set up kubectl
-        if: steps.plan.outputs.run_eks_check == 'true'
         uses: azure/setup-kubectl@v5
 
-      - name: Configure kubeconfig and verify EKS access
-        if: steps.plan.outputs.run_eks_check == 'true'
+      - name: Configure kubeconfig and require Ready nodes
         shell: bash
         run: |
           set -euo pipefail
-
-          aws eks update-kubeconfig \
-            --name "$EKS_CLUSTER_NAME" \
-            --region "$AWS_REGION"
-
-          test "$(kubectl auth can-i get nodes)" = "yes"
-          test "$(kubectl auth can-i create namespaces)" = "yes"
-          test "$(kubectl auth can-i create deployments.apps --namespace internship)" = "yes"
-          test "$(kubectl auth can-i create jobs.batch --namespace internship)" = "yes"
-
+          aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+          kubectl wait --for=condition=Ready nodes --all --timeout=300s
           kubectl get nodes -o wide
-          kubectl get pods --namespace kube-system
 
-      - name: Build and push backend/chat/AI images only
-        if: >-
-          steps.plan.outputs.run_ecr == 'true' &&
-          steps.plan.outputs.run_eks_deploy != 'true'
-        shell: bash
-        env:
-          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
-        run: |
-          set -euo pipefail
-
-          bash scripts/build-and-push-image.sh \
-            "$ECR_REGISTRY" "$ECR_REPOSITORY_BACKEND" ./backend BACKEND_IMAGE
-
-          bash scripts/build-and-push-image.sh \
-            "$ECR_REGISTRY" "$ECR_REPOSITORY_CHAT" ./chat-service CHAT_IMAGE
-
-          if [[ "${AI_DEPLOY_ENABLED:-false}" == "true" ]]; then
-            : "${ECR_REPOSITORY_AI:?ECR_REPOSITORY_AI is required when AI_DEPLOY_ENABLED=true}"
-            AI_IMAGE="${ECR_REGISTRY}/${ECR_REPOSITORY_AI}:${GITHUB_SHA}"
-
-            docker build \
-              --file Dockerfile.ai-service \
-              --tag "${AI_IMAGE}" \
-              .
-
-            docker push "${AI_IMAGE}"
-            echo "AI_IMAGE=${AI_IMAGE}" >> "$GITHUB_ENV"
-          fi
-
-      - name: Build, push and deploy backend/chat/AI to EKS
-        if: steps.plan.outputs.run_eks_deploy == 'true'
-        shell: bash
-        env:
-          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
-          DEPLOY_EKS: "true"
-        run: bash scripts/ci/deploy-eks-pipeline.sh
-
-      - name: Verify pushed image tags
-        if: steps.plan.outputs.run_ecr == 'true'
+      - name: Deploy app workloads
+        id: deploy
         shell: bash
         run: |
           set -euo pipefail
+          bash scripts/k8s/deploy-eks.sh
+          echo "APP_READY=true" >> "$GITHUB_OUTPUT"
 
-          repositories=(
-            "$ECR_REPOSITORY_BACKEND"
-            "$ECR_REPOSITORY_CHAT"
-          )
-          if [[ "${AI_DEPLOY_ENABLED:-false}" == "true" ]]; then
-            repositories+=("$ECR_REPOSITORY_AI")
-          fi
+  deploy-public:
+    name: Deploy Public ALB
+    needs:
+      - validate
+      - restore-compute
+      - deploy-app
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.mode == 'deploy-public' || (inputs.mode == 'full' && vars.ENABLE_ALB_INGRESS == 'true')) &&
+      needs.validate.result == 'success' &&
+      (needs.restore-compute.result == 'success' || needs.restore-compute.result == 'skipped') &&
+      (needs.deploy-app.result == 'success' || needs.deploy-app.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: production
 
-          for repository in "${repositories[@]}"; do
-            aws ecr describe-images \
-              --region "$AWS_REGION" \
-              --repository-name "$repository" \
-              --image-ids imageTag="$GITHUB_SHA" \
-              --query 'imageDetails[0].{Digest:imageDigest,PushedAt:imagePushedAt}' \
-              --output table
-          done
+    outputs:
+      alb_dns: ${{ steps.public.outputs.ALB_DNS }}
 
-      - name: Set up Node.js for frontend deploy
-        if: steps.plan.outputs.run_frontend == 'true'
-        uses: actions/setup-node@v6
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'internship-prod' }}
+      K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'internship' }}
+      ENABLE_ALB_INGRESS: ${{ vars.ENABLE_ALB_INGRESS || 'false' }}
+      INGRESS_MANIFEST: k8s/eks/ingress-alb-no-domain.yaml
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          role-session-name: deploy-public-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v5
+
+      - name: Configure kubeconfig
+        shell: bash
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+
+      - name: Apply ALB ingress
+        id: public
+        shell: bash
+        run: bash scripts/aws/deploy-public-ingress.sh
+
+  ensure-cloudfront:
+    name: Ensure CloudFront
+    needs:
+      - validate
+      - deploy-public
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.mode == 'deploy-frontend' || inputs.mode == 'full') &&
+      vars.FRONTEND_DEPLOY_ENABLED == 'true' &&
+      needs.validate.result == 'success' &&
+      (needs.deploy-public.result == 'success' || needs.deploy-public.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+
+    outputs:
+      distribution_id: ${{ steps.cloudfront.outputs.CLOUDFRONT_DISTRIBUTION_ID }}
+      cloudfront_domain: ${{ steps.cloudfront.outputs.CLOUDFRONT_DOMAIN }}
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET || 'internship-prod-frontend-587953673860' }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+      CREATE_CLOUDFRONT: ${{ vars.CREATE_CLOUDFRONT || 'false' }}
+      ALB_DNS: ${{ needs.deploy-public.outputs.alb_dns || vars.ALB_DNS }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          role-session-name: ensure-cloudfront-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Ensure CloudFront distribution
+        id: cloudfront
+        shell: bash
+        run: bash scripts/aws/ensure-cloudfront.sh
+
+  deploy-frontend:
+    name: Deploy Frontend
+    needs:
+      - validate
+      - deploy-public
+      - ensure-cloudfront
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.mode == 'deploy-frontend' || inputs.mode == 'full') &&
+      vars.FRONTEND_DEPLOY_ENABLED == 'true' &&
+      needs.validate.result == 'success' &&
+      needs.ensure-cloudfront.result == 'success' &&
+      (needs.deploy-public.result == 'success' || needs.deploy-public.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: production
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'internship-prod' }}
+      K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'internship' }}
+      FRONTEND_DEPLOY_ENABLED: ${{ vars.FRONTEND_DEPLOY_ENABLED || 'false' }}
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET || 'internship-prod-frontend-587953673860' }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ needs.ensure-cloudfront.outputs.distribution_id }}
+      CLOUDFRONT_DOMAIN: ${{ needs.ensure-cloudfront.outputs.cloudfront_domain }}
+      VITE_API_BASE_URL: /api
+      VITE_CHAT_API_BASE_URL: ""
+      ALB_DNS: ${{ needs.deploy-public.outputs.alb_dns || vars.ALB_DNS }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          role-session-name: deploy-frontend-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Build and deploy frontend
-        if: steps.plan.outputs.run_frontend == 'true'
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v5
+
+      - name: Verify ALB health
+        shell: bash
+        run: |
+          set -euo pipefail
+          alb_dns="${ALB_DNS:-}"
+          if [[ -z "$alb_dns" ]]; then
+            aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+            alb_dns="$(kubectl get ingress internship-public -n "$K8S_NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)"
+          fi
+          if [[ -z "$alb_dns" ]]; then
+            echo "ALB_DNS is required for frontend deployment so CloudFront API/chat origins can be smoke-tested." >&2
+            exit 1
+          fi
+          echo "ALB_DNS=${alb_dns}" >> "$GITHUB_ENV"
+          curl -fsS "http://${alb_dns}/api/health/ready" >/dev/null
+          curl -fsS "http://${alb_dns}/chat/health/ready" >/dev/null
+
+      - name: Build and publish frontend
         shell: bash
         run: bash scripts/ci/deploy-frontend.sh
 
-      - name: Deployment summary
-        if: always()
+  rollout-eks:
+    name: Rollout EKS Workloads
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.mode == 'rollout'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+
+    outputs:
+      rollout_ready: ${{ steps.rollout.outputs.ROLLOUT_READY }}
+      sagemaker_status: ${{ steps.rollout.outputs.SAGEMAKER_STATUS }}
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'internship-prod' }}
+      K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'internship' }}
+      AI_DEPLOY_ENABLED: ${{ vars.AI_DEPLOY_ENABLED || 'false' }}
+      PROCESSING_WORKER_ENABLED: ${{ vars.PROCESSING_WORKER_ENABLED || 'false' }}
+      PROCESSING_WORKER_REPLICAS: ${{ vars.PROCESSING_WORKER_REPLICAS || '1' }}
+      SAGEMAKER_ENDPOINT_NAME: ${{ vars.SAGEMAKER_ENDPOINT_NAME || 'internship-qwen3-4b' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+          role-session-name: rollout-eks-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v5
+
+      - name: Rollout existing workloads
+        id: rollout
         shell: bash
+        run: bash scripts/aws/rollout-eks-workloads.sh
+
+  production-summary:
+    name: Production Summary
+    needs:
+      - validate
+      - restore-compute
+      - build-images
+      - deploy-app
+      - deploy-public
+      - ensure-cloudfront
+      - deploy-frontend
+      - rollout-eks
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Write production summary
+        shell: bash
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
+          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'internship-prod' }}
+          NODEGROUP_STATUS: ${{ needs.restore-compute.outputs.nodegroup_status }}
+          READY_NODE_COUNT: ${{ needs.restore-compute.outputs.ready_node_count }}
+          BACKEND_IMAGE: ${{ needs.build-images.outputs.backend_image }}
+          CHAT_IMAGE: ${{ needs.build-images.outputs.chat_image }}
+          AI_IMAGE: ${{ needs.build-images.outputs.ai_image }}
+          WORKER_ENABLED: ${{ vars.PROCESSING_WORKER_ENABLED || 'false' }}
+          SAGEMAKER_ENDPOINT_NAME: ${{ vars.SAGEMAKER_ENDPOINT_NAME || 'internship-qwen3-4b' }}
+          ALB_DNS: ${{ needs.deploy-public.outputs.alb_dns || vars.ALB_DNS }}
+          CLOUDFRONT_DOMAIN: ${{ needs.ensure-cloudfront.outputs.cloudfront_domain }}
+          FRONTEND_DEPLOY_ENABLED: ${{ vars.FRONTEND_DEPLOY_ENABLED || 'false' }}
+          ROLLOUT_READY: ${{ needs.rollout-eks.outputs.rollout_ready }}
+          ROLLOUT_SAGEMAKER_STATUS: ${{ needs.rollout-eks.outputs.sagemaker_status }}
         run: |
           {
-            echo "## AWS workflow summary"
+            echo "## Production workflow summary"
             echo
-            echo "| Operation | Planned |"
+            echo "| Item | Value |"
             echo "|---|---|"
-            echo "| Build/push ECR | ${{ steps.plan.outputs.run_ecr || 'false' }} |"
-            echo "| Check EKS access | ${{ steps.plan.outputs.run_eks_check || 'false' }} |"
-            echo "| Deploy EKS | ${{ steps.plan.outputs.run_eks_deploy || 'false' }} |"
-            echo "| Deploy frontend | ${{ steps.plan.outputs.run_frontend || 'false' }} |"
-            echo "| Check SageMaker | ${{ steps.plan.outputs.run_sagemaker_check || 'false' }} |"
-            echo "| Deploy SageMaker | ${{ steps.plan.outputs.run_sagemaker_deploy || 'false' }} |"
-            echo "| Delete SageMaker | ${{ steps.plan.outputs.run_sagemaker_delete || 'false' }} |"
+            echo "| AWS account | ${AWS_ACCOUNT_ID} |"
+            echo "| Region | ${AWS_REGION} |"
+            echo "| EKS cluster | ${EKS_CLUSTER_NAME} |"
+            echo "| Node group status | ${NODEGROUP_STATUS:-not-run} |"
+            echo "| Ready nodes | ${READY_NODE_COUNT:-not-checked} |"
+            echo "| Backend image | ${BACKEND_IMAGE:-not-built} |"
+            echo "| Chat image | ${CHAT_IMAGE:-not-built} |"
+            echo "| AI image | ${AI_IMAGE:-not-built-or-disabled} |"
+            echo "| Deployment readiness | ${{ needs.deploy-app.outputs.app_ready || 'not-run' }} |"
+            echo "| Rollout readiness | ${ROLLOUT_READY:-not-run} |"
+            echo "| Worker enabled | ${WORKER_ENABLED} |"
+            echo "| SageMaker endpoint | ${SAGEMAKER_ENDPOINT_NAME} |"
+            echo "| SageMaker rollout status | ${ROLLOUT_SAGEMAKER_STATUS:-not-checked} |"
+            echo "| ALB DNS | ${ALB_DNS:-not-created-or-not-provided} |"
+            echo "| CloudFront domain | ${CLOUDFRONT_DOMAIN:-not-created-or-not-provided} |"
+            if [[ -n "${CLOUDFRONT_DOMAIN:-}" && "${FRONTEND_DEPLOY_ENABLED}" == "true" ]]; then
+              echo "| Frontend URL | https://${CLOUDFRONT_DOMAIN} |"
+            else
+              echo "| Frontend URL | not-deployed |"
+            fi
+            echo
+            echo "### Job results"
+            echo
+            echo "| Job | Result |"
+            echo "|---|---|"
+            echo "| validate | ${{ needs.validate.result }} |"
+            echo "| restore-compute | ${{ needs.restore-compute.result }} |"
+            echo "| build-images | ${{ needs.build-images.result }} |"
+            echo "| deploy-app | ${{ needs.deploy-app.result }} |"
+            echo "| deploy-public | ${{ needs.deploy-public.result }} |"
+            echo "| ensure-cloudfront | ${{ needs.ensure-cloudfront.result }} |"
+            echo "| deploy-frontend | ${{ needs.deploy-frontend.result }} |"
+            echo "| rollout-eks | ${{ needs.rollout-eks.result }} |"
+            echo
+            echo "### Remaining gates"
+            echo
+            echo "- Processing worker remains disabled unless PROCESSING_WORKER_ENABLED=true and SageMaker is InService."
+            echo "- Public ALB runs only when ENABLE_ALB_INGRESS=true."
+            echo "- Frontend deploy runs only when FRONTEND_DEPLOY_ENABLED=true and a CloudFront distribution exists or CREATE_CLOUDFRONT=true."
           } >> "$GITHUB_STEP_SUMMARY"

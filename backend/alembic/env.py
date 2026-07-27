@@ -13,9 +13,7 @@ from app.core.config import get_settings
 from app.db.database import Base, get_sqlalchemy_database_url
 
 config = context.config
-database_url = str(
-    get_sqlalchemy_database_url(get_settings().DATABASE_URL)
-)
+database_url = str(get_sqlalchemy_database_url(get_settings().DATABASE_URL))
 
 # Alembic passes this value through ConfigParser.
 # URL-encoded credentials contain %XX sequences, so percent signs

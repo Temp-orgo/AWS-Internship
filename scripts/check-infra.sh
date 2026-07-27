@@ -201,7 +201,7 @@ log_step "Dockerfile lint (Hadolint)"
 dockerfiles=()
 while IFS= read -r file; do
   [[ -n "$file" ]] && dockerfiles+=("$file")
-done < <(git ls-files -- ':(glob)**/Dockerfile' ':(glob)**/*.Dockerfile')
+done < <(git ls-files -- 'Dockerfile*' ':(glob)**/Dockerfile' ':(glob)**/Dockerfile.*' ':(glob)**/*.Dockerfile')
 
 if ((${#dockerfiles[@]} > 0)); then
   run_hadolint "${dockerfiles[@]}"
@@ -356,6 +356,7 @@ else
   )
   trivy_targets=(
     backend/requirements.txt
+    Dockerfile.ai-service
     backend/Dockerfile
     chat-service/package-lock.json
     chat-service/Dockerfile
