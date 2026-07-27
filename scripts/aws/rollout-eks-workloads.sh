@@ -49,16 +49,26 @@ ready_endpoint_addresses() {
 }
 
 describe_sagemaker_endpoint() {
-  local status
-  status="$(aws sagemaker describe-endpoint \
+  local output
+  if output="$(aws sagemaker describe-endpoint \
     --endpoint-name "$SAGEMAKER_ENDPOINT_NAME" \
     --region "$AWS_REGION" \
     --query EndpointStatus \
-    --output text 2>/dev/null || true)"
-  if [[ -z "$status" || "$status" == "None" ]]; then
-    status="not-found"
+    --output text 2>&1)"; then
+    if [[ -z "$output" || "$output" == "None" ]]; then
+      sagemaker_status="not-found"
+    else
+      sagemaker_status="$output"
+    fi
+  elif [[ "$output" == *"AccessDenied"* ]]; then
+    sagemaker_status="access-denied"
+    echo "::warning::Cannot describe SageMaker endpoint ${SAGEMAKER_ENDPOINT_NAME}; grant sagemaker:DescribeEndpoint to verify it during rollout."
+  elif [[ "$output" == *"ValidationException"* || "$output" == *"Could not find endpoint"* ]]; then
+    sagemaker_status="not-found"
+  else
+    sagemaker_status="unknown"
+    echo "::warning::Could not describe SageMaker endpoint ${SAGEMAKER_ENDPOINT_NAME}: ${output}"
   fi
-  sagemaker_status="$status"
   echo "==> SageMaker endpoint ${SAGEMAKER_ENDPOINT_NAME}: ${sagemaker_status}"
 }
 
@@ -103,10 +113,12 @@ aws eks update-kubeconfig \
 kubectl cluster-info
 
 echo "==> Verifying EKS compute"
-aws eks list-nodegroups \
+if ! aws eks list-nodegroups \
   --cluster-name "$EKS_CLUSTER_NAME" \
   --region "$AWS_REGION" \
-  --output table
+  --output table; then
+  echo "::warning::Could not list EKS managed node groups. Continuing because rollout only requires kubectl node readiness. Grant eks:ListNodegroups to remove this warning."
+fi
 
 kubectl get nodes -o wide
 
@@ -151,6 +163,11 @@ else
 fi
 
 if [[ "$PROCESSING_WORKER_ENABLED" == "true" ]]; then
+  if [[ "$sagemaker_status" == "access-denied" ]]; then
+    echo "::error::Processing worker cannot run until the workflow can verify SageMaker endpoint readiness. Grant sagemaker:DescribeEndpoint to the GitHub deploy role."
+    exit 1
+  fi
+
   if [[ "$sagemaker_status" != "InService" ]]; then
     echo "::error::Processing worker cannot run until SageMaker endpoint is InService. Current status: ${sagemaker_status}."
     exit 1
