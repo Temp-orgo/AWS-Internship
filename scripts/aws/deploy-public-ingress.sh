@@ -6,11 +6,19 @@ NAMESPACE="${K8S_NAMESPACE:-internship}"
 INGRESS_MANIFEST="${INGRESS_MANIFEST:-k8s/eks/ingress-alb-no-domain.yaml}"
 INGRESS_NAME="${INGRESS_NAME:-internship-public}"
 ALB_WAIT_SECONDS="${ALB_WAIT_SECONDS:-600}"
+ALB_CONTROLLER_WAIT_SECONDS="${ALB_CONTROLLER_WAIT_SECONDS:-300}"
+ALB_INGRESS_APPLY_RETRIES="${ALB_INGRESS_APPLY_RETRIES:-6}"
 
 diagnostics() {
   echo "==> Ingress diagnostics" >&2
   kubectl describe ingress "$INGRESS_NAME" -n "$NAMESPACE" >&2 || true
   kubectl get events -n "$NAMESPACE" --sort-by=.lastTimestamp >&2 || true
+  kubectl get deployment,pods,service,endpoints -n kube-system \
+    -l app.kubernetes.io/name=aws-load-balancer-controller \
+    -o wide >&2 || true
+  kubectl get service,endpoints aws-load-balancer-webhook-service \
+    -n kube-system \
+    -o wide >&2 || true
   kubectl logs -n kube-system deployment/aws-load-balancer-controller --tail=200 >&2 || true
 }
 
@@ -33,13 +41,66 @@ if [[ ! -f "$INGRESS_MANIFEST" ]]; then
   exit 1
 fi
 
+webhook_endpoint_addresses() {
+  kubectl get endpoints aws-load-balancer-webhook-service \
+    -n kube-system \
+    -o jsonpath='{range .subsets[*].addresses[*]}{.ip}{" "}{end}' \
+    2>/dev/null || true
+}
+
+wait_for_alb_controller_webhook() {
+  local end_at
+  local endpoints
+
+  echo "==> Verifying AWS Load Balancer Controller webhook"
+  kubectl rollout status deployment/aws-load-balancer-controller \
+    -n kube-system \
+    --timeout="${ALB_CONTROLLER_WAIT_SECONDS}s"
+
+  end_at=$((SECONDS + ALB_CONTROLLER_WAIT_SECONDS))
+  while (( SECONDS < end_at )); do
+    endpoints="$(webhook_endpoint_addresses)"
+    if [[ -n "$endpoints" ]]; then
+      echo "==> AWS Load Balancer webhook endpoint(s): ${endpoints}"
+      return 0
+    fi
+    echo "Waiting for aws-load-balancer-webhook-service endpoint(s)..."
+    sleep 10
+  done
+
+  echo "Timed out waiting for aws-load-balancer-webhook-service endpoint(s)." >&2
+  return 1
+}
+
+apply_ingress_with_retry() {
+  local attempt=1
+
+  while true; do
+    if kubectl apply -f "$INGRESS_MANIFEST"; then
+      return 0
+    fi
+
+    if (( attempt >= ALB_INGRESS_APPLY_RETRIES )); then
+      echo "Failed to apply ${INGRESS_MANIFEST} after ${attempt} attempt(s)." >&2
+      return 1
+    fi
+
+    echo "::warning::Ingress apply failed; waiting for AWS Load Balancer webhook and retrying (${attempt}/${ALB_INGRESS_APPLY_RETRIES})."
+    sleep 10
+    wait_for_alb_controller_webhook
+    attempt=$((attempt + 1))
+  done
+}
+
 echo "==> Verifying backend and chat rollouts before exposing public ingress"
 kubectl rollout status deployment/backend -n "$NAMESPACE" --timeout=300s
 kubectl rollout status deployment/chat-service -n "$NAMESPACE" --timeout=300s
 kubectl get endpoints backend chat-service -n "$NAMESPACE"
 
+wait_for_alb_controller_webhook
+
 echo "==> Applying hostless ALB ingress"
-kubectl apply -f "$INGRESS_MANIFEST"
+apply_ingress_with_retry
 
 echo "==> Waiting for ALB hostname"
 end_at=$((SECONDS + ALB_WAIT_SECONDS))
