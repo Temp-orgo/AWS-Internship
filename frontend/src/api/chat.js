@@ -3,14 +3,33 @@ import { io as createSocket } from "socket.io-client";
 
 import { getStoredToken } from "./client";
 
-export const CHAT_API_BASE_URL = (import.meta.env.VITE_CHAT_API_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+function isLocalBrowser() {
+  if (typeof window === "undefined") return false;
+  return ["localhost", "127.0.0.1"].includes(window.location.hostname);
+}
+
+function resolveChatApiBaseUrl() {
+  const configured = import.meta.env.VITE_CHAT_API_BASE_URL;
+  if (configured) return configured;
+  return isLocalBrowser() ? "http://localhost:3000" : "/chat";
+}
+
+function resolveChatSocketUrl() {
+  if (!CHAT_API_BASE_URL || CHAT_API_BASE_URL.startsWith("/")) {
+    return undefined;
+  }
+  return CHAT_API_BASE_URL;
+}
+
+export const CHAT_API_BASE_URL = resolveChatApiBaseUrl().replace(/\/$/, "");
 
 export const chatApi = axios.create({
   baseURL: CHAT_API_BASE_URL
 });
 
 export function createChatSocket(user, chatUser) {
-  return createSocket(CHAT_API_BASE_URL, {
+  return createSocket(resolveChatSocketUrl(), {
+    path: "/socket.io",
     query: {
       userId: chatUser?._id || `fastapi:${user?.id || ""}`,
       chatUserId: chatUser?._id || "",

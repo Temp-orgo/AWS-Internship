@@ -224,7 +224,7 @@ function Get-TrackedFiles {
 }
 
 Write-Step "Dockerfile lint (Hadolint)"
-$dockerfiles = @(Get-TrackedFiles -Pathspecs @(":(glob)**/Dockerfile", ":(glob)**/*.Dockerfile"))
+$dockerfiles = @(Get-TrackedFiles -Pathspecs @("Dockerfile*", ":(glob)**/Dockerfile", ":(glob)**/Dockerfile.*", ":(glob)**/*.Dockerfile"))
 if ($dockerfiles.Count -gt 0) {
     Invoke-Hadolint -Arguments $dockerfiles
 }
@@ -423,6 +423,7 @@ else {
     )
     $trivyTargets = @(
         "backend/requirements.txt",
+        "Dockerfile.ai-service",
         "backend/Dockerfile",
         "chat-service/package-lock.json",
         "chat-service/Dockerfile",

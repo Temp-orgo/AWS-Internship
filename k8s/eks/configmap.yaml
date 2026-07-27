@@ -8,9 +8,9 @@ data:
   LOG_LEVEL: INFO
   SERVICE_NAME: internship-api
 
-  BACKEND_CORS_ORIGINS: https://app.example.com
+  BACKEND_CORS_ORIGINS: http://localhost:5173
 
-  CHAT_CORS_ORIGIN: https://app.example.com
+  CHAT_CORS_ORIGIN: http://localhost:5173
   CHAT_LOG_LEVEL: info
   CHAT_MAX_MESSAGE_LENGTH: "4000"
   REDIS_ADAPTER_REQUIRED: "true"

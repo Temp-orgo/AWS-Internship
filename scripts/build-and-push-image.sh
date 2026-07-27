@@ -13,11 +13,27 @@ ENV_VAR_NAME="${4:?Environment variable name is required}"
 
 IMAGE="${REGISTRY}/${REPO_NAME}:${GITHUB_SHA}"
 
+if [[ -z "${AWS_REGION:-}" ]]; then
+  echo "AWS_REGION is required so the ECR repository can be verified before push." >&2
+  exit 1
+fi
+
+echo "==> Verifying ECR repository ${REPO_NAME}"
+aws ecr describe-repositories \
+  --region "${AWS_REGION}" \
+  --repository-names "${REPO_NAME}" \
+  >/dev/null
+
 echo "==> Building ${IMAGE} from ${BUILD_CONTEXT}"
 docker build -t "${IMAGE}" "${BUILD_CONTEXT}"
 
 echo "==> Pushing ${IMAGE}"
 docker push "${IMAGE}"
 
-echo "${ENV_VAR_NAME}=${IMAGE}" >> "${GITHUB_ENV}"
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+  echo "${ENV_VAR_NAME}=${IMAGE}" >> "${GITHUB_ENV}"
+fi
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "${ENV_VAR_NAME}=${IMAGE}" >> "${GITHUB_OUTPUT}"
+fi
 echo "==> Exported ${ENV_VAR_NAME}=${IMAGE}"
