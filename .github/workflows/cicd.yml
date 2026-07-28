@@ -5,21 +5,6 @@ on:
     branches:
       - main
       - dev
-  push:
-    branches:
-      - main
-    paths:
-      - "backend/**"
-      - "ai_service/**"
-      - "chat-service/**"
-      - "frontend/**"
-      - "scripts/**"
-      - "k8s/**"
-      - "docker-compose*.yml"
-      - "Dockerfile*"
-      - "requirements-qwen.txt"
-      - ".github/workflows/cicd.yml"
-      - ".pre-commit-config.yaml"
   workflow_dispatch:
     inputs:
       mode:
@@ -222,9 +207,9 @@ jobs:
     environment: production
 
     outputs:
-      backend_image: ${{ steps.images.outputs.BACKEND_IMAGE }}
-      chat_image: ${{ steps.images.outputs.CHAT_IMAGE }}
-      ai_image: ${{ steps.images.outputs.AI_IMAGE }}
+      backend_image: ${{ steps.images.outputs.backend_image }}
+      chat_image: ${{ steps.images.outputs.chat_image }}
+      ai_image: ${{ steps.images.outputs.ai_image }}
 
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
@@ -363,6 +348,16 @@ jobs:
           aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
           kubectl wait --for=condition=Ready nodes --all --timeout=300s
           kubectl get nodes -o wide
+
+      - name: Require built image outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${BACKEND_IMAGE:-}" || -z "${CHAT_IMAGE:-}" ]]; then
+            echo "build-images completed without backend/chat image outputs." >&2
+            echo "Check the Build and push SHA-tagged images step output." >&2
+            exit 1
+          fi
 
       - name: Deploy app workloads
         id: deploy

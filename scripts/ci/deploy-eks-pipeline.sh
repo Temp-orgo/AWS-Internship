@@ -121,9 +121,12 @@ fi
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   {
     echo "BACKEND_IMAGE=$BACKEND_IMAGE"
+    echo "backend_image=$BACKEND_IMAGE"
     echo "CHAT_IMAGE=$CHAT_IMAGE"
+    echo "chat_image=$CHAT_IMAGE"
     if [[ -n "${AI_IMAGE:-}" ]]; then
       echo "AI_IMAGE=$AI_IMAGE"
+      echo "ai_image=$AI_IMAGE"
     fi
   } >> "$GITHUB_OUTPUT"
 fi
