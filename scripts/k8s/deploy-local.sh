@@ -197,13 +197,11 @@ kubectl wait --for=condition=available deployment/dynamodb-local -n internship -
 if [[ "$skip_images" == false ]]; then
   docker build -t internship-api:local ./backend
   docker build -t internship-chat:local ./chat-service
-  docker build -t internship-frontend:local ./frontend
   if [[ "$include_ai" == true ]]; then
     docker build -t internship-ai-service:local -f Dockerfile.ai-service .
   fi
   kind load docker-image internship-api:local --name internship-local
   kind load docker-image internship-chat:local --name internship-local
-  kind load docker-image internship-frontend:local --name internship-local
   if [[ "$include_ai" == true ]]; then
     kind load docker-image internship-ai-service:local --name internship-local
   fi
@@ -216,7 +214,6 @@ kubectl wait --for=condition=complete job/backend-migrate -n internship --timeou
 kubectl wait --for=condition=complete job/chat-init -n internship --timeout=180s
 
 kubectl apply --validate=false -f k8s/app/backend.yaml
-kubectl apply --validate=false -f k8s/app/frontend.yaml
 kubectl apply --validate=false -f k8s/app/chat.yaml
 kubectl apply --validate=false -f k8s/app/backend-outbox-dispatcher.yaml
 kubectl apply --validate=false -f k8s/app/backend-processing-worker.yaml
@@ -227,13 +224,12 @@ kubectl apply --validate=false -f k8s/app/autoscaling.yaml
 kubectl apply --validate=false -f k8s/app/ingress.local.yaml
 
 if [[ "$skip_images" == false ]]; then
-  kubectl rollout restart deployment/frontend deployment/backend deployment/chat-service deployment/backend-outbox-dispatcher deployment/backend-processing-worker -n internship
+  kubectl rollout restart deployment/backend deployment/chat-service deployment/backend-outbox-dispatcher deployment/backend-processing-worker -n internship
   if [[ "$include_ai" == true ]]; then
     kubectl rollout restart deployment/ai-service -n internship
   fi
 fi
 
-kubectl rollout status deployment/frontend -n internship --timeout=180s
 kubectl rollout status deployment/backend -n internship --timeout=180s
 kubectl rollout status deployment/chat-service -n internship --timeout=180s
 kubectl rollout status deployment/backend-outbox-dispatcher -n internship --timeout=180s
@@ -246,7 +242,6 @@ kubectl get pods,svc,ingress,hpa,pdb -n internship
 cat <<'NEXT_STEPS'
 
 Health checks:
-  curl --noproxy '*' -H 'Host: app.internship.localhost' http://127.0.0.1:8080/
   curl --noproxy '*' http://api.internship.localhost:8080/health/ready
   curl --noproxy '*' http://chat.internship.localhost:8080/health/ready
   kubectl port-forward service/ai-service 8010:8010 -n internship   # only when --include-ai was used

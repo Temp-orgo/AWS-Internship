@@ -188,13 +188,11 @@ Invoke-Checked "wait for dynamodb-local" { kubectl wait --for=condition=availabl
 if (-not $SkipImages) {
   Invoke-Checked "build backend image" { docker build -t internship-api:local .\backend }
   Invoke-Checked "build chat image" { docker build -t internship-chat:local .\chat-service }
-  Invoke-Checked "build frontend image" { docker build -t internship-frontend:local .\frontend }
   if ($IncludeAi) {
     Invoke-Checked "build AI service image" { docker build -t internship-ai-service:local -f Dockerfile.ai-service . }
   }
   Invoke-Checked "load backend image into kind" { & $kind load docker-image internship-api:local --name internship-local }
   Invoke-Checked "load chat image into kind" { & $kind load docker-image internship-chat:local --name internship-local }
-  Invoke-Checked "load frontend image into kind" { & $kind load docker-image internship-frontend:local --name internship-local }
   if ($IncludeAi) {
     Invoke-Checked "load AI service image into kind" { & $kind load docker-image internship-ai-service:local --name internship-local }
   }
@@ -207,7 +205,6 @@ Invoke-Checked "wait for backend migration job" { kubectl wait --for=condition=c
 Invoke-Checked "wait for chat init job" { kubectl wait --for=condition=complete job/chat-init -n internship --timeout=180s }
 
 Invoke-Checked "apply backend deployment" { kubectl apply --validate=false -f k8s\app\backend.yaml }
-Invoke-Checked "apply frontend deployment" { kubectl apply --validate=false -f k8s\app\frontend.yaml }
 Invoke-Checked "apply chat deployment" { kubectl apply --validate=false -f k8s\app\chat.yaml }
 Invoke-Checked "apply outbox dispatcher deployment" { kubectl apply --validate=false -f k8s\app\backend-outbox-dispatcher.yaml }
 Invoke-Checked "apply processing worker deployment" { kubectl apply --validate=false -f k8s\app\backend-processing-worker.yaml }
@@ -218,13 +215,12 @@ Invoke-Checked "apply autoscaling" { kubectl apply --validate=false -f k8s\app\a
 Invoke-Checked "apply local ingress" { kubectl apply --validate=false -f k8s\app\ingress.local.yaml }
 
 if (-not $SkipImages) {
-  Invoke-Checked "restart app deployments for freshly loaded local images" { kubectl rollout restart deployment/frontend deployment/backend deployment/chat-service deployment/backend-outbox-dispatcher deployment/backend-processing-worker -n internship }
+  Invoke-Checked "restart app deployments for freshly loaded local images" { kubectl rollout restart deployment/backend deployment/chat-service deployment/backend-outbox-dispatcher deployment/backend-processing-worker -n internship }
   if ($IncludeAi) {
     Invoke-Checked "restart AI service deployment for freshly loaded local image" { kubectl rollout restart deployment/ai-service -n internship }
   }
 }
 
-Invoke-Checked "rollout frontend" { kubectl rollout status deployment/frontend -n internship --timeout=180s }
 Invoke-Checked "rollout backend" { kubectl rollout status deployment/backend -n internship --timeout=180s }
 Invoke-Checked "rollout chat-service" { kubectl rollout status deployment/chat-service -n internship --timeout=180s }
 Invoke-Checked "rollout backend-outbox-dispatcher" { kubectl rollout status deployment/backend-outbox-dispatcher -n internship --timeout=180s }
@@ -236,7 +232,6 @@ Invoke-Checked "show internship resources" { kubectl get pods,svc,ingress,hpa,pd
 
 Write-Host ""
 Write-Host "Health checks:"
-Write-Host "  Invoke-RestMethod -Headers @{ Host = 'app.internship.localhost' } http://127.0.0.1:8080/"
 Write-Host "  kubectl port-forward service/backend 8001:8000 -n internship"
 Write-Host "  Invoke-RestMethod http://127.0.0.1:8001/health/ready"
 Write-Host "  kubectl port-forward service/chat-service 3002:3000 -n internship"

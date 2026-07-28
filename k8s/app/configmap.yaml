@@ -11,13 +11,11 @@ data:
 
   BACKEND_CORS_ORIGINS: >-
     http://localhost:5173,
-    http://127.0.0.1:5173,
-    http://app.internship.localhost:8080
+    http://127.0.0.1:5173
 
   CHAT_CORS_ORIGIN: >-
     http://localhost:5173,
-    http://127.0.0.1:5173,
-    http://app.internship.localhost:8080
+    http://127.0.0.1:5173
   CHAT_LOG_LEVEL: info
   CHAT_MAX_MESSAGE_LENGTH: "4000"
   REDIS_ADAPTER_REQUIRED: "true"

@@ -2,13 +2,13 @@
 
 This runbook is for teammates who want to run the project from a clean laptop on Windows, macOS, or Linux.
 
-Local Kubernetes runs on `kind` and uses in-cluster PostgreSQL, Redis, DynamoDB Local, frontend, backend, workers, chat, and optional AI service. Production/EKS uses AWS managed services and GitHub Actions.
+Local Kubernetes runs on `kind` and uses in-cluster PostgreSQL, Redis, DynamoDB Local, backend, workers, chat, and optional AI service. The frontend runs outside Kubernetes through local Vite or the production S3/CloudFront workflow. Production/EKS uses AWS managed services and GitHub Actions.
 
 ## 0. What You Will Get
 
 After a successful local run:
 
-- Frontend: `http://app.internship.localhost:8080`
+- Frontend: `http://127.0.0.1:5173` when running local Vite outside Kubernetes
 - API: `http://api.internship.localhost:8080/health/ready`
 - Chat: `http://chat.internship.localhost:8080/health/ready`
 - Backend port-forward fallback: `http://127.0.0.1:8001/health/ready`
@@ -27,7 +27,7 @@ AI service is opt-in for local Kubernetes. It loads Qwen model weights at startu
 
 | Component | Local resource | Exposed by | Production equivalent |
 | --- | --- | --- | --- |
-| Frontend | `Deployment/frontend`, `Service/frontend` | `app.internship.localhost:8080` | ALB container route or S3/CloudFront |
+| Frontend | Outside Kubernetes | local Vite or S3/CloudFront | S3/CloudFront |
 | Backend API | `Deployment/backend`, `Service/backend` | `api.internship.localhost:8080` | EKS pods behind ALB |
 | Processing worker | `Deployment/backend-processing-worker` | metrics service only | EKS worker pods |
 | Outbox dispatcher | `Deployment/backend-outbox-dispatcher` | metrics service only | EKS dispatcher publishing SQS |
@@ -318,7 +318,6 @@ kubectl wait --for=condition=complete job/backend-migrate job/chat-init -n inter
 
 Expected:
 
-- `frontend` pods are `Running`
 - `backend` pods are `Running`
 - `backend-processing-worker` pods are `Running`
 - `chat-service` pods are `Running`
@@ -331,7 +330,6 @@ Health through local ingress:
 Windows:
 
 ```powershell
-Invoke-RestMethod -Headers @{ Host = "app.internship.localhost" } http://127.0.0.1:8080/
 Invoke-RestMethod http://api.internship.localhost:8080/health/ready
 Invoke-RestMethod http://chat.internship.localhost:8080/health/ready
 ```
@@ -339,7 +337,6 @@ Invoke-RestMethod http://chat.internship.localhost:8080/health/ready
 macOS/Linux:
 
 ```bash
-curl --noproxy '*' -H 'Host: app.internship.localhost' http://127.0.0.1:8080/
 curl --noproxy '*' http://api.internship.localhost:8080/health/ready
 curl --noproxy '*' http://chat.internship.localhost:8080/health/ready
 ```
@@ -360,17 +357,7 @@ Expected chat response:
 
 Use this when ingress is being debugged or ports `8080/8443` are not available.
 
-Windows, use two terminal windows:
-
-For frontend:
-
-```powershell
-kubectl port-forward service/frontend 5173:5173 -n internship
-```
-
-```powershell
-Invoke-WebRequest http://127.0.0.1:5173/ -UseBasicParsing
-```
+Windows, use separate terminal windows. The frontend is not deployed in Kubernetes; run it with local Vite at `http://127.0.0.1:5173`.
 
 For backend:
 
@@ -404,10 +391,7 @@ Invoke-RestMethod http://127.0.0.1:8010/health
 
 macOS/Linux:
 
-```bash
-kubectl port-forward service/frontend 5173:5173 -n internship
-curl --noproxy '*' http://127.0.0.1:5173/
-```
+The frontend is not deployed in Kubernetes; run it with local Vite at `http://127.0.0.1:5173`.
 
 ```bash
 kubectl port-forward service/backend 8001:8000 -n internship
@@ -530,8 +514,7 @@ If behavior does not change after a rebuild, make sure the image was loaded into
 ```bash
 kind load docker-image internship-api:local --name internship-local
 kind load docker-image internship-chat:local --name internship-local
-kind load docker-image internship-frontend:local --name internship-local
-kubectl rollout restart deployment/frontend deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
+kubectl rollout restart deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
 ```
 
 For AI service changes, build and load the AI image only when the model volume is prepared:
@@ -656,11 +639,9 @@ Rebuilding a Docker image is not enough for kind. Load the image and restart the
 ```bash
 docker build -t internship-api:local ./backend
 docker build -t internship-chat:local ./chat-service
-docker build -t internship-frontend:local ./frontend
 kind load docker-image internship-api:local --name internship-local
 kind load docker-image internship-chat:local --name internship-local
-kind load docker-image internship-frontend:local --name internship-local
-kubectl rollout restart deployment/frontend deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
+kubectl rollout restart deployment/backend deployment/backend-processing-worker deployment/chat-service -n internship
 ```
 
 ### AI service pod crashes on startup
@@ -739,14 +720,9 @@ GitHub Environment variables:
 - `EKS_CLUSTER_NAME`
 - `ECR_REPOSITORY_BACKEND`
 - `ECR_REPOSITORY_CHAT`
-- `ECR_REPOSITORY_FRONTEND` when deploying frontend in Kubernetes
 - `ECR_REPOSITORY_AI` when deploying AI service in Kubernetes
 - `FRONTEND_ORIGIN`
-- `APP_HOST` when deploying frontend in Kubernetes
-- `API_HOST`
-- `CHAT_HOST`
 - `AI_SERVICE_BASE_URL`
-- `FRONTEND_IMAGE` when deploying frontend in Kubernetes
 - `AI_IMAGE` when deploying AI service in Kubernetes
 - `IRSA_ROLE_ARN`
 - `VITE_API_BASE_URL`
@@ -766,9 +742,9 @@ Deploy frontend:
 Actions -> Deploy Frontend -> Run workflow
 ```
 
-The backend/chat workflow builds and pushes SHA-tagged images to ECR, updates kubeconfig, applies manifests, runs migration/init jobs, rolls out API, processing-worker, outbox-dispatcher, and chat deployments, and optionally smoke-tests public health URLs. `scripts/k8s/deploy-eks.sh` also supports `FRONTEND_IMAGE` and `AI_IMAGE`; when those variables are set it applies the frontend and AI Kubernetes manifests too.
+The backend/chat workflow builds and pushes SHA-tagged images to ECR, updates kubeconfig, applies manifests, runs migration/init jobs, rolls out API, processing-worker, outbox-dispatcher, and chat deployments, and optionally smoke-tests public health URLs. `scripts/k8s/deploy-eks.sh` supports `AI_IMAGE` for the optional AI service, but does not deploy a Kubernetes frontend.
 
-The frontend workflow can either build Vite with production API/chat URLs, upload `frontend/dist` to S3, and invalidate CloudFront, or publish a frontend container image and set `FRONTEND_IMAGE` plus `APP_HOST` for an ALB-backed Kubernetes frontend.
+The frontend workflow builds Vite with production API/chat URLs, uploads `frontend/dist` to S3, and invalidates CloudFront.
 
 ## 12. Maintainer Checks
 

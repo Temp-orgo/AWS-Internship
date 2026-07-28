@@ -8,7 +8,7 @@ The current architecture is centered on Kubernetes:
 - Local app dependencies: PostgreSQL, Redis, and DynamoDB Local in Kubernetes.
 - Backend: FastAPI + SQLAlchemy + Alembic.
 - Chat: Node.js + Express + Socket.IO + Redis adapter + DynamoDB tables.
-- Frontend: React + Vite, run locally in dev, deployed in local Kubernetes, and deployable either behind ALB or through S3/CloudFront in production.
+- Frontend: React + Vite, run locally in dev and deployed through S3/CloudFront in production.
 - AI service: standalone FastAPI Qwen service, deployable to Kubernetes when model weights are available.
 - Observability: Prometheus, Grafana, Loki, Alloy, OpenTelemetry Collector, and Tempo.
 - Production path: EKS + ALB + ECR + RDS PostgreSQL + DynamoDB + ElastiCache/Valkey + S3 + CloudFront + GitHub Actions OIDC.
@@ -28,7 +28,7 @@ Local Kubernetes runs the same service boundaries used for the production path. 
 
 | Component | Local Kubernetes resource | Purpose | Production equivalent |
 | --- | --- | --- | --- |
-| Frontend | `Deployment/frontend`, `Service/frontend`, host `app.internship.localhost` | React/Vite UI | ALB-hosted container or S3/CloudFront |
+| Frontend | Outside Kubernetes | React/Vite UI | S3/CloudFront |
 | Backend API | `Deployment/backend`, `Service/backend`, host `api.internship.localhost` | FastAPI REST API, auth, HR/candidate workflows | EKS pods behind ALB |
 | Processing worker | `Deployment/backend-processing-worker` | Claims async parse/rerank/document jobs from Postgres | EKS pods using RDS and AI endpoint |
 | Outbox dispatcher | `Deployment/backend-outbox-dispatcher` | Claims transactional outbox events | EKS pod publishing to SQS |
@@ -252,13 +252,7 @@ To include the AI service:
 ./scripts/k8s/deploy-local.sh --recreate-cluster --include-ai
 ```
 
-Open the in-cluster frontend through local ingress:
-
-```text
-http://app.internship.localhost:8080
-```
-
-For active frontend development, you can still run Vite outside the cluster against local Kubernetes ingress:
+Run Vite outside the cluster against local Kubernetes ingress:
 
 ```powershell
 Push-Location frontend
@@ -282,7 +276,6 @@ npm run dev -- --host 127.0.0.1
 Kubernetes health URLs:
 
 ```text
-http://app.internship.localhost:8080
 http://api.internship.localhost:8080/health/ready
 http://chat.internship.localhost:8080/health/ready
 ```
@@ -1116,8 +1109,6 @@ Required GitHub Environment variables:
 - `ECR_REPOSITORY_BACKEND`
 - `ECR_REPOSITORY_CHAT`
 - `FRONTEND_ORIGIN`
-- `API_HOST`
-- `CHAT_HOST`
 - `IRSA_ROLE_ARN`
 - `VITE_API_BASE_URL`
 - `VITE_CHAT_API_BASE_URL`

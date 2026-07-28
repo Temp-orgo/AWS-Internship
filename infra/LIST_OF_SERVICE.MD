@@ -4,10 +4,11 @@ This document describes the current local architecture after the kind deployment
 
 ## Current Local Runtime
 
-There are two local runtimes working together:
+There are three local runtimes working together:
 
 1. `kind` Kubernetes cluster `internship-local` runs the core platform.
 2. Docker Compose runs the GPU AI service externally and exposes it on the host at `127.0.0.1:8010`.
+3. Vite runs the frontend outside Kubernetes during local development.
 
 The backend and processing worker pods in kind call the external AI service through:
 
@@ -21,7 +22,7 @@ This avoids loading a very large CUDA AI image into every kind node during local
 
 | Component | Runtime | Kubernetes/Docker resource | Main files | Local endpoint |
 | --- | --- | --- | --- | --- |
-| Frontend | kind | `Deployment/frontend`, `Service/frontend`, `Ingress/frontend` | `frontend/`, `frontend/Dockerfile`, `k8s/app/frontend.yaml` | `http://app.internship.localhost:8080` |
+| Frontend | local Vite | dev server process | `frontend/` | `http://127.0.0.1:5173` |
 | Backend API | kind | `Deployment/backend`, `Service/backend`, `Ingress/backend` | `backend/app/main.py`, `k8s/app/backend.yaml` | `http://api.internship.localhost:8080` |
 | Processing worker | kind | `Deployment/backend-processing-worker`, `Service/backend-processing-worker` | `backend/app/workers/processing_worker.py`, `k8s/app/backend-processing-worker.yaml` | metrics only, port `9102` inside cluster |
 | Outbox dispatcher | kind | `Deployment/backend-outbox-dispatcher`, `Service/backend-outbox-dispatcher` | `backend/app/workers/outbox_dispatcher.py`, `k8s/app/backend-outbox-dispatcher.yaml` | metrics only, port `9101` inside cluster |
@@ -41,6 +42,7 @@ flowchart TB
 	Browser[Browser]
 
 	subgraph Host[Windows / Docker Desktop host]
+		Frontend[Vite frontend<br/>127.0.0.1:5173]
 		AiDocker[Docker Compose ai-service<br/>127.0.0.1:8010]
 	end
 
@@ -48,7 +50,6 @@ flowchart TB
 		Nginx[ingress-nginx<br/>127.0.0.1:8080]
 
 		subgraph App[namespace: internship]
-			Frontend[frontend pods x2]
 			Backend[backend pods x2]
 			Worker[processing-worker pods x2]
 			Outbox[outbox-dispatcher pod x1]
@@ -59,12 +60,12 @@ flowchart TB
 		end
 	end
 
-	Browser -->|app.internship.localhost| Nginx --> Frontend
+	Browser --> Frontend
 	Browser -->|api.internship.localhost| Nginx --> Backend
 	Browser -->|chat.internship.localhost| Nginx --> Chat
 
-	Frontend --> Backend
-	Frontend --> Chat
+	Frontend -->|api.internship.localhost| Nginx
+	Frontend -->|chat.internship.localhost| Nginx
 
 	Backend --> Postgres
 	Worker --> Postgres
@@ -111,7 +112,6 @@ AI service endpoints:
 Use these commands from the repository root:
 
 ```powershell
-Invoke-WebRequest -Headers @{ Host = 'app.internship.localhost' } http://127.0.0.1:8080/ -UseBasicParsing
 Invoke-RestMethod -Headers @{ Host = 'api.internship.localhost' } http://127.0.0.1:8080/health/ready
 Invoke-RestMethod -Headers @{ Host = 'chat.internship.localhost' } http://127.0.0.1:8080/health/ready
 Invoke-RestMethod http://127.0.0.1:8010/health

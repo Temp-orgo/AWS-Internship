@@ -105,14 +105,10 @@ done
 
 NAMESPACE="${K8S_NAMESPACE:-internship}"
 FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-http://localhost:5173}"
-API_HOST="${API_HOST:-}"
-CHAT_HOST="${CHAT_HOST:-}"
-APP_HOST="${APP_HOST:-}"
 ENABLE_ALB_INGRESS="${ENABLE_ALB_INGRESS:-false}"
 INGRESS_MANIFEST="${INGRESS_MANIFEST:-k8s/eks/ingress-alb-no-domain.yaml}"
 AI_DEPLOY_ENABLED="${AI_DEPLOY_ENABLED:-false}"
 AI_SERVICE_BASE_URL="${AI_SERVICE_BASE_URL:-http://ai-service:8010}"
-FRONTEND_IMAGE="${FRONTEND_IMAGE:-}"
 AI_IMAGE="${AI_IMAGE:-}"
 SAGEMAKER_ENDPOINT_NAME="${SAGEMAKER_ENDPOINT_NAME:-internship-qwen3-4b}"
 DYNAMODB_USERS_TABLE="${DYNAMODB_USERS_TABLE:-ChatUsers}"
@@ -145,12 +141,6 @@ if [[ "$PROCESSING_WORKER_ENABLED" == "true" ]]; then
     echo "SageMaker endpoint ${SAGEMAKER_ENDPOINT_NAME} must be InService before processing worker can run. Current status: ${endpoint_status:-not-found}" >&2
     exit 1
   fi
-fi
-
-if [[ -n "$FRONTEND_IMAGE" ]]; then
-  require_env API_HOST
-  require_env CHAT_HOST
-  require_env APP_HOST
 fi
 
 if [[ "$ENABLE_ALB_INGRESS" == "true" && ! -f "$INGRESS_MANIFEST" ]]; then
@@ -227,14 +217,6 @@ fi
 sed "s|image: internship-chat:local|image: ${CHAT_IMAGE}|g" \
   k8s/app/chat.yaml > "${tmp_dir}/chat.yaml"
 
-if [[ -n "$FRONTEND_IMAGE" ]]; then
-  sed \
-    -e "s|image: internship-frontend:local|image: ${FRONTEND_IMAGE}|g" \
-    -e "s|http://api.internship.localhost:8080|https://${API_HOST}|g" \
-    -e "s|http://chat.internship.localhost:8080|https://${CHAT_HOST}|g" \
-    k8s/app/frontend.yaml > "${tmp_dir}/frontend.yaml"
-fi
-
 if [[ "$AI_DEPLOY_ENABLED" == "true" ]]; then
   sed \
     -e "s|image: internship-ai-service:local|image: ${AI_IMAGE}|g" \
@@ -251,9 +233,6 @@ kubectl wait --for=condition=complete job/backend-migrate -n "$NAMESPACE" --time
 kubectl wait --for=condition=complete job/chat-init -n "$NAMESPACE" --timeout=300s
 
 kubectl apply -f "${tmp_dir}/backend.yaml"
-if [[ -n "$FRONTEND_IMAGE" ]]; then
-  kubectl apply -f "${tmp_dir}/frontend.yaml"
-fi
 kubectl apply -f "${tmp_dir}/chat.yaml"
 kubectl apply -f "${tmp_dir}/backend-outbox-dispatcher.yaml"
 if [[ "$AI_DEPLOY_ENABLED" == "true" ]]; then
@@ -281,9 +260,6 @@ if kubectl api-resources | grep -q '^servicemonitors'; then
 fi
 
 kubectl rollout status deployment/backend -n "$NAMESPACE" --timeout=300s
-if [[ -n "$FRONTEND_IMAGE" ]]; then
-  kubectl rollout status deployment/frontend -n "$NAMESPACE" --timeout=300s
-fi
 kubectl rollout status deployment/chat-service -n "$NAMESPACE" --timeout=300s
 kubectl rollout status deployment/backend-outbox-dispatcher -n "$NAMESPACE" --timeout=300s
 kubectl rollout status deployment/backend-processing-worker -n "$NAMESPACE" --timeout=300s
