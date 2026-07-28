@@ -116,7 +116,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm ci --prefix chat-service
+          node_dir="$(dirname "$(dirname "$(command -v node)")")"
+          if [[ ! -f "${node_dir}/include/node/node.h" ]]; then
+            echo "Node headers were not found at ${node_dir}/include/node/node.h." >&2
+            exit 1
+          fi
+          export npm_config_nodedir="$node_dir"
+          npm ci --prefix chat-service \
+            --fetch-retries=5 \
+            --fetch-retry-mintimeout=20000 \
+            --fetch-retry-maxtimeout=120000
           npm run check --prefix chat-service
           npm run lint --prefix chat-service
           npm run format:check --prefix chat-service
