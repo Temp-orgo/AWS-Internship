@@ -206,11 +206,6 @@ jobs:
     timeout-minutes: 45
     environment: production
 
-    outputs:
-      backend_image: ${{ steps.images.outputs.backend_image }}
-      chat_image: ${{ steps.images.outputs.chat_image }}
-      ai_image: ${{ steps.images.outputs.ai_image }}
-
     env:
       AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
       AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '587953673860' }}
@@ -280,9 +275,12 @@ jobs:
       EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'internship-prod' }}
       K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE || 'internship' }}
       EKS_DEPLOY_ENABLED: ${{ vars.EKS_DEPLOY_ENABLED || 'false' }}
-      BACKEND_IMAGE: ${{ needs.build-images.outputs.backend_image }}
-      CHAT_IMAGE: ${{ needs.build-images.outputs.chat_image }}
-      AI_IMAGE: ${{ needs.build-images.outputs.ai_image }}
+      ECR_REPOSITORY_BACKEND: ${{ vars.ECR_REPOSITORY_BACKEND || 'internship-backend' }}
+      ECR_REPOSITORY_CHAT: ${{ vars.ECR_REPOSITORY_CHAT || 'internship-chat' }}
+      ECR_REPOSITORY_AI: ${{ vars.ECR_REPOSITORY_AI || 'internship-ai' }}
+      BACKEND_IMAGE: ${{ format('{0}.dkr.ecr.{1}.amazonaws.com/{2}:{3}', vars.AWS_ACCOUNT_ID || '587953673860', vars.AWS_REGION || 'ap-southeast-1', vars.ECR_REPOSITORY_BACKEND || 'internship-backend', github.sha) }}
+      CHAT_IMAGE: ${{ format('{0}.dkr.ecr.{1}.amazonaws.com/{2}:{3}', vars.AWS_ACCOUNT_ID || '587953673860', vars.AWS_REGION || 'ap-southeast-1', vars.ECR_REPOSITORY_CHAT || 'internship-chat', github.sha) }}
+      AI_IMAGE: ${{ format('{0}.dkr.ecr.{1}.amazonaws.com/{2}:{3}', vars.AWS_ACCOUNT_ID || '587953673860', vars.AWS_REGION || 'ap-southeast-1', vars.ECR_REPOSITORY_AI || 'internship-ai', github.sha) }}
       AI_DEPLOY_ENABLED: ${{ vars.AI_DEPLOY_ENABLED || 'false' }}
       PROCESSING_WORKER_ENABLED: ${{ vars.PROCESSING_WORKER_ENABLED || 'false' }}
       REQUIRE_AI: ${{ vars.REQUIRE_AI || vars.AI_DEPLOY_ENABLED || 'false' }}
@@ -349,15 +347,24 @@ jobs:
           kubectl wait --for=condition=Ready nodes --all --timeout=300s
           kubectl get nodes -o wide
 
-      - name: Require built image outputs
+      - name: Require pushed image tags
         shell: bash
         run: |
           set -euo pipefail
           if [[ -z "${BACKEND_IMAGE:-}" || -z "${CHAT_IMAGE:-}" ]]; then
-            echo "build-images completed without backend/chat image outputs." >&2
-            echo "Check the Build and push SHA-tagged images step output." >&2
+            echo "Unable to compute backend/chat image URIs." >&2
             exit 1
           fi
+          aws ecr describe-images \
+            --region "$AWS_REGION" \
+            --repository-name "$ECR_REPOSITORY_BACKEND" \
+            --image-ids "imageTag=${GITHUB_SHA}" \
+            >/dev/null
+          aws ecr describe-images \
+            --region "$AWS_REGION" \
+            --repository-name "$ECR_REPOSITORY_CHAT" \
+            --image-ids "imageTag=${GITHUB_SHA}" \
+            >/dev/null
 
       - name: Deploy app workloads
         id: deploy
@@ -608,9 +615,9 @@ jobs:
           EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'internship-prod' }}
           NODEGROUP_STATUS: ${{ needs.restore-compute.outputs.nodegroup_status }}
           READY_NODE_COUNT: ${{ needs.restore-compute.outputs.ready_node_count }}
-          BACKEND_IMAGE: ${{ needs.build-images.outputs.backend_image }}
-          CHAT_IMAGE: ${{ needs.build-images.outputs.chat_image }}
-          AI_IMAGE: ${{ needs.build-images.outputs.ai_image }}
+          BACKEND_IMAGE: ${{ needs.build-images.result == 'success' && format('{0}.dkr.ecr.{1}.amazonaws.com/{2}:{3}', vars.AWS_ACCOUNT_ID || '587953673860', vars.AWS_REGION || 'ap-southeast-1', vars.ECR_REPOSITORY_BACKEND || 'internship-backend', github.sha) || '' }}
+          CHAT_IMAGE: ${{ needs.build-images.result == 'success' && format('{0}.dkr.ecr.{1}.amazonaws.com/{2}:{3}', vars.AWS_ACCOUNT_ID || '587953673860', vars.AWS_REGION || 'ap-southeast-1', vars.ECR_REPOSITORY_CHAT || 'internship-chat', github.sha) || '' }}
+          AI_IMAGE: ${{ needs.build-images.result == 'success' && vars.AI_DEPLOY_ENABLED == 'true' && format('{0}.dkr.ecr.{1}.amazonaws.com/{2}:{3}', vars.AWS_ACCOUNT_ID || '587953673860', vars.AWS_REGION || 'ap-southeast-1', vars.ECR_REPOSITORY_AI || 'internship-ai', github.sha) || '' }}
           WORKER_ENABLED: ${{ vars.PROCESSING_WORKER_ENABLED || 'false' }}
           SAGEMAKER_ENDPOINT_NAME: ${{ vars.SAGEMAKER_ENDPOINT_NAME || 'internship-qwen3-4b' }}
           ALB_DNS: ${{ needs.deploy-public.outputs.alb_dns || vars.ALB_DNS }}
