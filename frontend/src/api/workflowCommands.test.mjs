@@ -101,6 +101,11 @@ test("replay header and mutation error mapping are normalized", () => {
   );
 
   assert.equal(normalizeMutationError({ request: {} }).type, "network");
+  assert.deepEqual(normalizeMutationError(new Error("Company profile id is missing.")), {
+    type: "client",
+    retryable: false,
+    message: "Company profile id is missing."
+  });
 });
 
 test("maintained frontend source does not use deprecated workflow routes", () => {

@@ -84,6 +84,13 @@ export function getErrorMessage(error) {
 
 export function normalizeMutationError(error) {
   if (!error?.response) {
+    if (!error?.request && typeof error?.message === "string" && error.message) {
+      return {
+        type: "client",
+        retryable: false,
+        message: error.message
+      };
+    }
     return {
       type: "network",
       retryable: true,
