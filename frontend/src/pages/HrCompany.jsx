@@ -21,7 +21,7 @@ function getCompanyId(company) {
 function normalizeCompany(value) {
   if (!value) return null;
   const company = value.company || value;
-  const id = getCompanyId(company);
+  const id = getCompanyId(company) || getCompanyId(value);
   return id ? { ...company, id } : company;
 }
 
