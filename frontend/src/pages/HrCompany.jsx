@@ -13,6 +13,29 @@ const emptyForm = {
   logo_url: ""
 };
 
+function getCompanyId(company) {
+  const id = Number(company?.id ?? company?.company_id);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function normalizeCompany(value) {
+  if (!value) return null;
+  const company = value.company || value;
+  const id = getCompanyId(company);
+  return id ? { ...company, id } : company;
+}
+
+function formFromCompany(company) {
+  return {
+    name: company?.name || "",
+    description: company?.description || "",
+    website: company?.website || "",
+    industry: company?.industry || "",
+    location: company?.location || "",
+    logo_url: company?.logo_url || ""
+  };
+}
+
 export function HrCompany() {
   const [company, setCompany] = useState(null);
   const [form, setForm] = useState(emptyForm);
@@ -26,15 +49,9 @@ export function HrCompany() {
       setError("");
       try {
         const response = await getMyCompany();
-        setCompany(response.data);
-        setForm({
-          name: response.data.name || "",
-          description: response.data.description || "",
-          website: response.data.website || "",
-          industry: response.data.industry || "",
-          location: response.data.location || "",
-          logo_url: response.data.logo_url || ""
-        });
+        const loadedCompany = normalizeCompany(response.data);
+        setCompany(loadedCompany);
+        setForm(formFromCompany(loadedCompany));
       } catch (err) {
         if (err?.response?.status !== 404) {
           setError(getErrorMessage(err));
@@ -66,10 +83,14 @@ export function HrCompany() {
     };
 
     try {
+      const companyId = getCompanyId(company);
+      if (company && !companyId) {
+        throw new Error("Company profile id is missing. Refresh the page and try again.");
+      }
       const response = company
-        ? await updateCompany(company.id, payload)
+        ? await updateCompany(companyId, payload)
         : await createCompany(payload);
-      setCompany(response.data);
+      setCompany(normalizeCompany(response.data));
       setSuccess(company ? "Company updated." : "Company created.");
     } catch (err) {
       setError(getErrorMessage(err));
