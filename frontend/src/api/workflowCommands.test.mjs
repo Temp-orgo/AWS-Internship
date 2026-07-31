@@ -108,6 +108,18 @@ test("replay header and mutation error mapping are normalized", () => {
   });
 });
 
+test("HR company form creates a profile when no persisted company id is available", () => {
+  const companyPage = readFileSync(join(sourceRoot, "pages", "HrCompany.jsx"), "utf8");
+
+  assert.match(companyPage, /const companyId = getCompanyId\(company\);/);
+  assert.match(
+    companyPage,
+    /const response = companyId\s*\?\s*await updateCompany\(companyId, payload\)\s*:\s*await createCompany\(payload\);/s
+  );
+  assert.doesNotMatch(companyPage, /Company profile id is missing/);
+  assert.match(companyPage, /err\?\.response\?\.status === 404/);
+});
+
 test("maintained frontend source does not use deprecated workflow routes", () => {
   const deprecatedFragments = [
     [["/hr/", "jobs/"].join(""), ["/st", "atus"].join("")],

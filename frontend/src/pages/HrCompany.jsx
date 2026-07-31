@@ -22,7 +22,7 @@ function normalizeCompany(value) {
   if (!value) return null;
   const company = value.company || value;
   const id = getCompanyId(company) || getCompanyId(value);
-  return id ? { ...company, id } : company;
+  return id ? { ...company, id } : null;
 }
 
 function formFromCompany(company) {
@@ -53,7 +53,10 @@ export function HrCompany() {
         setCompany(loadedCompany);
         setForm(formFromCompany(loadedCompany));
       } catch (err) {
-        if (err?.response?.status !== 404) {
+        if (err?.response?.status === 404) {
+          setCompany(null);
+          setForm(emptyForm);
+        } else {
           setError(getErrorMessage(err));
         }
       } finally {
@@ -82,17 +85,29 @@ export function HrCompany() {
       logo_url: form.logo_url || null
     };
 
+    const companyId = getCompanyId(company);
     try {
-      const companyId = getCompanyId(company);
-      if (company && !companyId) {
-        throw new Error("Company profile id is missing. Refresh the page and try again.");
-      }
-      const response = company
+      const response = companyId
         ? await updateCompany(companyId, payload)
         : await createCompany(payload);
-      setCompany(normalizeCompany(response.data));
-      setSuccess(company ? "Company updated." : "Company created.");
+      const savedCompany = normalizeCompany(response.data);
+      setCompany(savedCompany);
+      setSuccess(companyId ? "Company updated." : "Company created.");
     } catch (err) {
+      if (!companyId && err?.response?.status === 409) {
+        try {
+          const response = await getMyCompany();
+          const loadedCompany = normalizeCompany(response.data);
+          if (loadedCompany) {
+            setCompany(loadedCompany);
+            setForm(formFromCompany(loadedCompany));
+            setSuccess("Company profile already exists. Loaded the latest profile.");
+            return;
+          }
+        } catch {
+          // Fall through to the original conflict message if the refresh cannot recover.
+        }
+      }
       setError(getErrorMessage(err));
     } finally {
       setIsSaving(false);
