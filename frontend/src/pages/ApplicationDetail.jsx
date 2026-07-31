@@ -15,6 +15,20 @@ import { StatusBadge } from "../components/StatusBadge";
 import { DOCUMENT_TYPES } from "../constants";
 import { isDirectDocumentsApplication } from "../utils/systemApplications";
 
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function normalizeAnalysis(value) {
+  if (!value) return null;
+  return {
+    ...value,
+    matched_skills: asArray(value.matched_skills),
+    missing_skills: asArray(value.missing_skills),
+    suggested_improvements: asArray(value.suggested_improvements)
+  };
+}
+
 export function ApplicationDetail() {
   const { id } = useParams();
   const [application, setApplication] = useState(null);
@@ -34,7 +48,9 @@ export function ApplicationDetail() {
   const [uploadInputKey, setUploadInputKey] = useState(0);
 
   const txtCvDocuments = useMemo(
-    () => documents.filter((document) => document.document_type === "CV" && document.file_name.toLowerCase().endsWith(".txt")),
+    () => documents.filter((document) => (
+      document.document_type === "CV" && String(document.file_name || "").toLowerCase().endsWith(".txt")
+    )),
     [documents]
   );
 
@@ -47,12 +63,12 @@ export function ApplicationDetail() {
         listApplicationDocuments(id)
       ]);
       setApplication(appResponse.data);
-      setDocuments(docsResponse.data);
+      setDocuments(asArray(docsResponse.data));
       setQuestions([]);
       setAnalysis(null);
       try {
         const resultResponse = await api.get(`/applications/${id}/ai/result`);
-        setAnalysis(resultResponse.data);
+        setAnalysis(normalizeAnalysis(resultResponse.data));
       } catch (err) {
         if (err?.response?.status !== 404) throw err;
       }
@@ -131,7 +147,7 @@ export function ApplicationDetail() {
         ? { document_id: Number(selectedDocumentId) }
         : { cv_text: cvText };
       const response = await api.post(`/applications/${id}/ai/analyze`, payload);
-      setAnalysis(response.data);
+      setAnalysis(normalizeAnalysis(response.data));
       setSuccess("AI analysis complete");
     } catch (err) {
       setError(getErrorMessage(err));
@@ -144,7 +160,7 @@ export function ApplicationDetail() {
     setError("");
     try {
       const response = await api.post(`/applications/${id}/ai/interview-questions?count=5`);
-      setQuestions(response.data);
+      setQuestions(asArray(response.data));
     } catch (err) {
       setError(getErrorMessage(err));
     }
@@ -352,6 +368,9 @@ export function ApplicationDetail() {
             <div>
               <h3 className="text-sm font-semibold text-zinc-950">Suggested improvements</h3>
               <ul className="mt-3 space-y-2 text-sm text-zinc-700">
+                {analysis.suggested_improvements.length === 0 && (
+                  <li className="rounded-lg bg-zinc-50 px-3 py-2 text-zinc-500">None</li>
+                )}
                 {analysis.suggested_improvements.map((item) => (
                   <li key={item} className="rounded-lg bg-zinc-50 px-3 py-2">{item}</li>
                 ))}
@@ -391,12 +410,13 @@ export function ApplicationDetail() {
 
 function SkillList({ title, skills, tone }) {
   const toneClass = tone === "emerald" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700";
+  const skillItems = asArray(skills);
   return (
     <div>
       <h3 className="text-sm font-semibold text-zinc-950">{title}</h3>
       <div className="mt-3 flex flex-wrap gap-2">
-        {skills.length === 0 && <span className="text-sm text-zinc-500">None</span>}
-        {skills.map((skill) => (
+        {skillItems.length === 0 && <span className="text-sm text-zinc-500">None</span>}
+        {skillItems.map((skill) => (
           <span key={skill} className={`rounded-full px-3 py-1 text-sm font-medium ${toneClass}`}>{skill}</span>
         ))}
       </div>
