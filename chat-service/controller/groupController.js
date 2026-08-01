@@ -5,7 +5,10 @@ import {
   populateMessageSender,
   populateUser,
 } from "../repositories/chatRepository.js";
-import { uploadImageToS3 } from "../lib/s3Storage.js";
+import {
+  buildStoredMessagePayload,
+  messagePayloadErrorResponse,
+} from "../lib/messagePayload.js";
 import { io, userSocketMap } from "../server.js";
 
 function includesId(list, id) {
@@ -193,15 +196,8 @@ export const getGroupMessages = async (req, res) => {
 export const sendGroupMessage = async (req, res) => {
   try {
     const { groupId } = req.params;
-    const { text, image, clientMessageId } = req.body;
+    const { text, image, attachments, clientMessageId } = req.body;
     const senderId = req.user._id;
-
-    if (!text && !image) {
-      return res.status(400).json({
-        success: false,
-        message: "Message must have text or image",
-      });
-    }
 
     const group = await groupsRepo.getById(groupId);
     if (!group) {
@@ -218,7 +214,10 @@ export const sendGroupMessage = async (req, res) => {
       });
     }
 
-    const imageUrl = await uploadImageToS3(image, {
+    const storedPayload = await buildStoredMessagePayload({
+      text,
+      image,
+      attachments,
       folder: "group-messages",
       ownerId: senderId,
     });
@@ -226,8 +225,9 @@ export const sendGroupMessage = async (req, res) => {
     const newMessage = await messagesRepo.create({
       sender: senderId,
       group: groupId,
-      text,
-      image: imageUrl,
+      text: storedPayload.text,
+      image: storedPayload.image,
+      attachments: storedPayload.attachments,
       seenBy: [senderId],
       clientMessageId,
     });
@@ -252,6 +252,10 @@ export const sendGroupMessage = async (req, res) => {
       message: populatedMessage,
     });
   } catch (error) {
+    const payloadError = messagePayloadErrorResponse(error);
+    if (payloadError) {
+      return res.status(payloadError.status).json(payloadError.body);
+    }
     console.error("Error sending group message:", error);
     res.status(500).json({
       success: false,

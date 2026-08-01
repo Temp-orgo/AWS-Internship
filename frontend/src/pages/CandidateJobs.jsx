@@ -21,6 +21,7 @@ import {
 } from "../components/candidate/CandidateUI";
 import { StatusBadge } from "../components/StatusBadge";
 import { JOB_EMPLOYMENT_TYPES, JOB_WORK_MODES } from "../constants";
+import { clearFieldError, fieldError, jobSearchFiltersSchema, validateForm } from "../validation/forms";
 
 const initialFilters = {
   keyword: "",
@@ -59,6 +60,7 @@ export function CandidateJobs() {
   const [filters, setFilters] = useState(() => getFiltersFromParams(searchParams));
   const [jobs, setJobs] = useState([]);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const page = getPageFromParams(searchParams);
 
@@ -83,11 +85,19 @@ export function CandidateJobs() {
 
   function updateFilter(field, value) {
     setFilters((current) => ({ ...current, [field]: value }));
+    setFieldErrors((current) => clearFieldError(current, field));
   }
 
   function handleSubmit(event) {
     event.preventDefault();
-    setSearchParams(buildJobSearchParams(filters, 1));
+    const validation = validateForm(jobSearchFiltersSchema, filters);
+    if (!validation.data) {
+      setFieldErrors(validation.errors);
+      setError(validation.formError);
+      return;
+    }
+    setFieldErrors({});
+    setSearchParams(buildJobSearchParams(validation.data, 1));
   }
 
   function handleReset() {
@@ -131,17 +141,20 @@ export function CandidateJobs() {
             value={filters.keyword}
             onChange={(event) => updateFilter("keyword", event.target.value)}
             placeholder="Search title, company, or keyword"
+            error={fieldError(fieldErrors, "keyword")}
           />
           <CandidateInput
             label="Location"
             value={filters.location}
             onChange={(event) => updateFilter("location", event.target.value)}
             placeholder="City, country, remote"
+            error={fieldError(fieldErrors, "location")}
           />
           <CandidateSelect
             label="Work mode"
             value={filters.work_mode}
             onChange={(event) => updateFilter("work_mode", event.target.value)}
+            error={fieldError(fieldErrors, "work_mode")}
           >
             <option value="">All modes</option>
             {JOB_WORK_MODES.map((value) => (
@@ -152,6 +165,7 @@ export function CandidateJobs() {
             label="Employment"
             value={filters.employment_type}
             onChange={(event) => updateFilter("employment_type", event.target.value)}
+            error={fieldError(fieldErrors, "employment_type")}
           >
             <option value="">All types</option>
             {JOB_EMPLOYMENT_TYPES.map((value) => (

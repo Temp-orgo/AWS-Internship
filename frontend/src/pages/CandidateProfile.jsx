@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getCandidateProfile, updateCandidateProfile } from "../api/candidate";
 import { getErrorMessage } from "../api/client";
 import { Alert } from "../components/Alert";
+import { candidateProfileSchema, clearFieldError, fieldError, validateForm } from "../validation/forms";
 
 const emptyForm = {
   full_name: "",
@@ -46,7 +47,7 @@ function getInitials(name) {
   );
 }
 
-function Field({ label, name, value, onChange, icon: Icon, type = "text", helper, ...props }) {
+function Field({ label, name, value, onChange, icon: Icon, type = "text", helper, error, ...props }) {
   const inputId = `candidate-profile-${name}`;
 
   return (
@@ -60,16 +61,17 @@ function Field({ label, name, value, onChange, icon: Icon, type = "text", helper
           type={type}
           value={value}
           onChange={(event) => onChange(name, event.target.value)}
+          aria-invalid={Boolean(error) || undefined}
           className="profile-input"
           {...props}
         />
       </span>
-      {helper && <span className="profile-field__helper">{helper}</span>}
+      {error ? <span className="profile-field__helper text-rose-600">{error}</span> : helper && <span className="profile-field__helper">{helper}</span>}
     </label>
   );
 }
 
-function TextAreaField({ label, name, value, onChange, helper }) {
+function TextAreaField({ label, name, value, onChange, helper, error }) {
   const inputId = `candidate-profile-${name}`;
 
   return (
@@ -81,9 +83,10 @@ function TextAreaField({ label, name, value, onChange, helper }) {
         rows="7"
         value={value}
         onChange={(event) => onChange(name, event.target.value)}
+        aria-invalid={Boolean(error) || undefined}
         className="profile-textarea"
       />
-      {helper && <span className="profile-field__helper">{helper}</span>}
+      {error ? <span className="profile-field__helper text-rose-600">{error}</span> : helper && <span className="profile-field__helper">{helper}</span>}
     </label>
   );
 }
@@ -234,6 +237,7 @@ export function CandidateProfile() {
   const [profileId, setProfileId] = useState(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -275,26 +279,23 @@ export function CandidateProfile() {
   function updateField(field, value) {
     setSuccess("");
     setForm((current) => ({ ...current, [field]: value }));
+    setFieldErrors((current) => clearFieldError(current, field));
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
     setSuccess("");
+    const validation = validateForm(candidateProfileSchema, form);
+    if (!validation.data) {
+      setFieldErrors(validation.errors);
+      setError(validation.formError);
+      return;
+    }
+    setFieldErrors({});
     setIsSaving(true);
     try {
-      const response = await updateCandidateProfile({
-        ...form,
-        graduation_year: form.graduation_year === "" ? null : Number(form.graduation_year),
-        phone: form.phone || null,
-        university: form.university || null,
-        major: form.major || null,
-        location: form.location || null,
-        linkedin_url: form.linkedin_url || null,
-        github_url: form.github_url || null,
-        portfolio_url: form.portfolio_url || null,
-        bio: form.bio || null
-      });
+      const response = await updateCandidateProfile(validation.data);
       setProfileId(response.data.id);
       setSuccess("Candidate profile updated.");
     } catch (err) {
@@ -348,16 +349,16 @@ export function CandidateProfile() {
         <form id="candidate-profile-form" onSubmit={handleSubmit} className="space-y-5">
           <Section eyebrow="Identity" title="Personal details" delay={80}>
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="Full name" name="full_name" value={form.full_name} onChange={updateField} icon={UserRound} />
-              <Field label="Phone" name="phone" value={form.phone} onChange={updateField} icon={Phone} autoComplete="tel" />
-              <Field label="Location" name="location" value={form.location} onChange={updateField} icon={MapPin} helper="City, country, or preferred work region." />
+              <Field label="Full name" name="full_name" value={form.full_name} onChange={updateField} icon={UserRound} error={fieldError(fieldErrors, "full_name")} />
+              <Field label="Phone" name="phone" value={form.phone} onChange={updateField} icon={Phone} autoComplete="tel" error={fieldError(fieldErrors, "phone")} />
+              <Field label="Location" name="location" value={form.location} onChange={updateField} icon={MapPin} helper="City, country, or preferred work region." error={fieldError(fieldErrors, "location")} />
             </div>
           </Section>
 
           <Section eyebrow="Education" title="Academic signal" delay={140}>
             <div className="grid gap-4 md:grid-cols-3">
-              <Field label="University" name="university" value={form.university} onChange={updateField} icon={GraduationCap} />
-              <Field label="Major" name="major" value={form.major} onChange={updateField} icon={BriefcaseBusiness} />
+              <Field label="University" name="university" value={form.university} onChange={updateField} icon={GraduationCap} error={fieldError(fieldErrors, "university")} />
+              <Field label="Major" name="major" value={form.major} onChange={updateField} icon={BriefcaseBusiness} error={fieldError(fieldErrors, "major")} />
               <Field
                 label="Graduation year"
                 name="graduation_year"
@@ -367,15 +368,16 @@ export function CandidateProfile() {
                 value={form.graduation_year}
                 onChange={updateField}
                 icon={GraduationCap}
+                error={fieldError(fieldErrors, "graduation_year")}
               />
             </div>
           </Section>
 
           <Section eyebrow="Portfolio" title="Proof and professional links" delay={200}>
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="LinkedIn URL" name="linkedin_url" value={form.linkedin_url} onChange={updateField} icon={Linkedin} type="url" autoComplete="url" />
-              <Field label="GitHub URL" name="github_url" value={form.github_url} onChange={updateField} icon={Github} type="url" autoComplete="url" />
-              <Field label="Portfolio URL" name="portfolio_url" value={form.portfolio_url} onChange={updateField} icon={ArrowUpRight} type="url" autoComplete="url" helper="Add a case-study site, personal page, or project collection." />
+              <Field label="LinkedIn URL" name="linkedin_url" value={form.linkedin_url} onChange={updateField} icon={Linkedin} type="url" autoComplete="url" error={fieldError(fieldErrors, "linkedin_url")} />
+              <Field label="GitHub URL" name="github_url" value={form.github_url} onChange={updateField} icon={Github} type="url" autoComplete="url" error={fieldError(fieldErrors, "github_url")} />
+              <Field label="Portfolio URL" name="portfolio_url" value={form.portfolio_url} onChange={updateField} icon={ArrowUpRight} type="url" autoComplete="url" helper="Add a case-study site, personal page, or project collection." error={fieldError(fieldErrors, "portfolio_url")} />
             </div>
           </Section>
 
@@ -387,6 +389,7 @@ export function CandidateProfile() {
                 value={form.bio}
                 onChange={updateField}
                 helper="Summarize your focus, strongest evidence, and what internship work you want next."
+                error={fieldError(fieldErrors, "bio")}
               />
             </div>
           </Section>

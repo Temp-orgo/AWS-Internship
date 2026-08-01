@@ -8,6 +8,7 @@ import { advanceApplication, getHrApplication, getHrDocumentDownloadUrl, rejectA
 import { Alert } from "../components/Alert";
 import { StatusBadge } from "../components/StatusBadge";
 import { useIdempotencyKeys } from "../hooks/useIdempotencyKeys";
+import { clearFieldError, fieldError, validateForm, workflowNoteSchema } from "../validation/forms";
 
 const applicationStages = ["submitted", "under_review", "shortlisted", "interview", "offered"];
 const rejectableStatuses = new Set(["submitted", "under_review", "shortlisted", "interview"]);
@@ -24,6 +25,7 @@ export function HrApplicationDetail() {
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const pendingCommandRef = useRef("");
   const [pendingCommand, setPendingCommand] = useState("");
@@ -79,6 +81,13 @@ export function HrApplicationDetail() {
     ) {
       return;
     }
+    const validation = validateForm(workflowNoteSchema, { note });
+    if (!validation.data) {
+      setFieldErrors(validation.errors);
+      setError(validation.formError);
+      return;
+    }
+    setFieldErrors({});
     const actionId = `application:${application.id}:${command}`;
     const idempotencyKey = getKey(actionId);
     setError("");
@@ -93,7 +102,7 @@ export function HrApplicationDetail() {
               {
                 expectedVersion: application.version,
                 targetStage,
-                note: note || null
+                note: validation.data.note
               },
               idempotencyKey
             )
@@ -101,7 +110,7 @@ export function HrApplicationDetail() {
               applicationId,
               {
                 expectedVersion: application.version,
-                reason: note || null
+                reason: validation.data.note
               },
               idempotencyKey
             );
@@ -221,10 +230,15 @@ export function HrApplicationDetail() {
                   <textarea
                     rows="4"
                     value={note}
-                    onChange={(event) => setNote(event.target.value)}
+                    onChange={(event) => {
+                      setNote(event.target.value);
+                      setFieldErrors((current) => clearFieldError(current, "note"));
+                    }}
                     placeholder="Optional internal note or rejection reason"
+                    aria-invalid={Boolean(fieldError(fieldErrors, "note")) || undefined}
                     className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
                   />
+                  {fieldError(fieldErrors, "note") && <p className="text-xs font-semibold text-rose-600">{fieldError(fieldErrors, "note")}</p>}
                   <div className="flex flex-wrap gap-2">
                     {nextStage && (
                       <button

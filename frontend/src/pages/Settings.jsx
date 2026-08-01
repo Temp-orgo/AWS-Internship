@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert } from "../components/Alert";
 import { CandidateButton, CandidatePage, cx } from "../components/candidate/CandidateUI";
 import { useAuth } from "../context/AuthContext";
+import { settingsSchema } from "../validation/forms";
 
 const SETTINGS_STORAGE_KEY = "internship_tracker_workspace_settings";
 
@@ -31,7 +32,9 @@ const defaultSettings = {
 function loadSettings() {
   try {
     const rawValue = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    return rawValue ? { ...defaultSettings, ...JSON.parse(rawValue) } : defaultSettings;
+    const parsed = rawValue ? { ...defaultSettings, ...JSON.parse(rawValue) } : defaultSettings;
+    const result = settingsSchema.safeParse(parsed);
+    return result.success ? result.data : defaultSettings;
   } catch {
     return defaultSettings;
   }
@@ -93,6 +96,7 @@ export function Settings() {
   const { user } = useAuth();
   const [settings, setSettings] = useState(loadSettings);
   const [saved, setSaved] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
@@ -107,12 +111,26 @@ export function Settings() {
   const displayName = useMemo(() => user?.full_name || user?.email?.split("@")[0] || "Workspace user", [user]);
 
   function updateSetting(key, value) {
-    setSettings((current) => ({ ...current, [key]: value }));
+    setSettings((current) => {
+      const nextSettings = { ...current, [key]: value };
+      const result = settingsSchema.safeParse(nextSettings);
+      return result.success ? result.data : current;
+    });
   }
 
   function handleSave() {
+    const result = settingsSchema.safeParse(settings);
+    if (!result.success) {
+      setSettings(defaultSettings);
+      setSaved(true);
+      return;
+    }
+    setIsSaving(true);
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-    setSaved(true);
+    window.setTimeout(() => {
+      setIsSaving(false);
+      setSaved(true);
+    }, 180);
   }
 
   return (
@@ -238,9 +256,9 @@ export function Settings() {
 
           <PreferenceSection eyebrow="Controls" title="Save preferences">
             <div className="space-y-3">
-              <CandidateButton type="button" onClick={handleSave} className="w-full">
+              <CandidateButton type="button" onClick={handleSave} className="w-full" disabled={isSaving}>
                 <Save className="h-4 w-4" aria-hidden="true" />
-                Save settings
+                {isSaving ? "Saving settings" : "Save settings"}
               </CandidateButton>
               <button
                 type="button"

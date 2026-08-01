@@ -38,6 +38,16 @@ import {
 import { Alert } from "../components/Alert";
 import { CandidateSpinner, cx } from "../components/candidate/CandidateUI";
 import { useAuth } from "../context/AuthContext";
+import {
+  CHAT_MAX_ATTACHMENTS,
+  chatGroupSchema,
+  chatMessageSchema,
+  clearFieldError,
+  fieldError,
+  formatFileSize,
+  validateChatFile,
+  validateForm
+} from "../validation/forms";
 
 function getInitials(value) {
   const parts = String(value || "User")
@@ -121,6 +131,11 @@ function readFileAsDataUrl(file) {
   });
 }
 
+function createClientMessageId() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  return `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 function extractLinks(text) {
   return String(text || "").match(/https?:\/\/[^\s)]+/g) || [];
 }
@@ -129,11 +144,52 @@ function isDocumentLink(value) {
   return /\.(pdf|docx?|xlsx?|pptx?|txt)(\?|#|$)/i.test(value || "");
 }
 
+function attachmentUrl(attachment) {
+  return attachment?.url || attachment?.dataUrl || attachment?.href || "";
+}
+
+function attachmentContentType(attachment) {
+  return attachment?.contentType || attachment?.type || "";
+}
+
+function attachmentKind(attachment) {
+  const contentType = attachmentContentType(attachment);
+  const name = attachment?.name || attachment?.fileName || attachmentUrl(attachment);
+  if (contentType.startsWith("image/") || /\.(png|jpe?g|gif|webp)(\?|#|$)/i.test(name)) return "photos";
+  if (contentType.startsWith("video/") || /\.(mp4|mov|webm)(\?|#|$)/i.test(name)) return "movies";
+  if (isDocumentLink(name) || isDocumentLink(attachmentUrl(attachment))) return "documents";
+  return "other";
+}
+
+function attachmentTitle(attachment) {
+  return attachment?.name || (attachmentKind(attachment) === "photos" ? "Image attachment" : "Shared file");
+}
+
+function messagePreviewText(message, fallback = "Group room") {
+  if (message?.text) return message.text;
+  if (Array.isArray(message?.attachments) && message.attachments.length > 0) {
+    return message.attachments.length === 1 ? attachmentTitle(message.attachments[0]) : `${message.attachments.length} attachments`;
+  }
+  if (message?.image) return "Image attachment";
+  return fallback;
+}
+
 function buildSharedItems(messages) {
   return messages.flatMap((message) => {
     const createdAt = message.createdAt || message.timestamp;
     const items = [];
-    if (message.image) {
+    const messageAttachments = Array.isArray(message.attachments) ? message.attachments : [];
+    messageAttachments.forEach((attachment, index) => {
+      items.push({
+        id: `${message._id || message.clientMessageId || createdAt}-attachment-${index}`,
+        kind: attachmentKind(attachment),
+        title: attachmentTitle(attachment),
+        detail: attachment.size ? formatFileSize(Number(attachment.size)) : formatMessageTime(createdAt) || "recent",
+        href: attachmentUrl(attachment)
+      });
+    });
+
+    if (message.image && messageAttachments.length === 0) {
       items.push({
         id: `${message._id || createdAt}-image`,
         kind: "photos",
@@ -163,7 +219,7 @@ function buildChannels(users, groups, unseenMessages) {
     type: "group",
     title: group.name,
     subtitle: group.description || `${group.members?.length || 0} members`,
-    preview: group.lastMessage?.text || "Group room",
+    preview: messagePreviewText(group.lastMessage, "Group room"),
     avatar: group.avatar,
     unread: 0,
     members: group.members || [],
@@ -205,10 +261,21 @@ function messageId(message) {
   return message?._id || message?.id || `${message?.createdAt || message?.timestamp || ""}-${message?.text || ""}`;
 }
 
+function isSameMessage(left, right) {
+  const leftClientId = left?.clientMessageId;
+  const rightClientId = right?.clientMessageId;
+  if (leftClientId && rightClientId && leftClientId === rightClientId) return true;
+  return messageId(left) === messageId(right);
+}
+
 function appendUniqueMessage(messages, nextMessage) {
-  const nextId = messageId(nextMessage);
-  if (!nextId) return [...messages, nextMessage];
-  return messages.some((message) => messageId(message) === nextId) ? messages : [...messages, nextMessage];
+  const existingIndex = messages.findIndex((message) => isSameMessage(message, nextMessage));
+  if (existingIndex < 0) return [...messages, nextMessage];
+  return messages.map((message, index) => (
+    index === existingIndex
+      ? { ...message, ...nextMessage, __status: nextMessage.__status, __error: nextMessage.__error, __retryPayload: nextMessage.__retryPayload }
+      : message
+  ));
 }
 
 function getMessagePartyId(value) {
@@ -360,6 +427,7 @@ function ConversationPanel({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search"
+            maxLength={80}
             className="h-10 w-full rounded-lg border-0 bg-[#f1f4f7] px-4 pr-10 text-sm font-semibold text-[#18212d] outline-none placeholder:text-[#b0bac5] focus:ring-4 focus:ring-[#bde9fb]"
           />
           <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9aa7b5]" aria-hidden="true" />
@@ -429,10 +497,57 @@ function ConversationPanel({
   );
 }
 
-function BubbleMessage({ message, activeChannel, user }) {
+function MessageAttachments({ message }) {
+  const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+  const visibleAttachments = attachments.length
+    ? attachments
+    : message.image
+      ? [{ name: "Image attachment", contentType: "image/jpeg", url: message.image }]
+      : [];
+
+  if (visibleAttachments.length === 0) return null;
+
+  return (
+    <div className="mt-3 grid gap-2">
+      {visibleAttachments.map((attachment, index) => {
+        const kind = attachmentKind(attachment);
+        const href = attachmentUrl(attachment);
+        const title = attachmentTitle(attachment);
+        if (kind === "photos") {
+          return (
+            <a key={`${title}-${index}`} href={href} target="_blank" rel="noreferrer" className="block">
+              <img src={href} alt={title} className="max-h-56 rounded-lg object-cover" />
+            </a>
+          );
+        }
+
+        return (
+          <a
+            key={`${title}-${index}`}
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            className="grid max-w-sm grid-cols-[2rem_minmax(0,1fr)] items-center gap-2 rounded-lg bg-white/70 px-3 py-2 text-left ring-1 ring-[#dfe7ee]"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#eaf7fd] text-[var(--candidate-primary)]">
+              <FileText className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-extrabold text-[#18212d]">{title}</span>
+              <span className="block text-[0.68rem] font-semibold text-[#7f8a99]">{attachment.size ? formatFileSize(Number(attachment.size)) : "Attachment"}</span>
+            </span>
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+function BubbleMessage({ message, activeChannel, user, onRetry }) {
   const own = isOwnMessage(message, activeChannel, user);
   const sender = typeof message.sender === "object" ? message.sender : null;
   const label = own ? "You" : sender?.username || activeChannel?.title || "Teammate";
+  const status = message.__status;
 
   return (
     <div className={cx("flex items-end gap-3", own ? "justify-end" : "justify-start")}>
@@ -443,8 +558,26 @@ function BubbleMessage({ message, activeChannel, user }) {
         </p>
         <div className={cx("rounded-xl px-4 py-3 text-sm font-semibold leading-6 shadow-sm", own ? "rounded-br-md bg-[#d9edf9] text-[#102a43]" : "rounded-bl-md bg-white text-[#253044]")}>
           {message.text && <p className="whitespace-pre-wrap break-words">{message.text}</p>}
-          {message.image && <img src={message.image} alt="" className="mt-3 max-h-56 rounded-lg object-cover" />}
+          <MessageAttachments message={message} />
         </div>
+        {status && (
+          <div className={cx("mt-1 flex items-center gap-2 text-[0.68rem] font-bold", own ? "justify-end" : "justify-start")}>
+            {status === "sending" && (
+              <span className="inline-flex items-center gap-1 text-[#7f8a99]">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                Sending
+              </span>
+            )}
+            {status === "failed" && (
+              <>
+                <span className="text-rose-600">{message.__error || "Failed to send"}</span>
+                <button type="button" onClick={() => onRetry(message)} className="text-[var(--candidate-primary)] underline-offset-2 hover:underline">
+                  Retry
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -498,12 +631,13 @@ function ChatCenter({
   onToggleEmoji,
   onEmojiSelect,
   onAttachClick,
-  attachedImage,
-  attachedFileName,
+  attachedFiles,
   onRemoveAttachment,
+  composerError,
   sharedOpen,
   onToggleShared,
-  onOpenNewChat
+  onOpenNewChat,
+  onRetryMessage
 }) {
   return (
     <section className={cx("grid h-full min-h-0 min-w-0 overflow-hidden bg-[#edf8fb]", activeChannel ? "grid-rows-[auto_minmax(0,1fr)_auto]" : "grid-rows-[auto_minmax(0,1fr)]")}>
@@ -581,7 +715,13 @@ function ChatCenter({
         {activeChannel && activeTab === "messages" && !loading && messages.length > 0 && (
           <div className="space-y-5">
             {messages.map((message) => (
-              <BubbleMessage key={message._id || `${message.createdAt}-${message.text}`} message={message} activeChannel={activeChannel} user={user} />
+              <BubbleMessage
+                key={message._id || message.clientMessageId || `${message.createdAt}-${message.text}`}
+                message={message}
+                activeChannel={activeChannel}
+                user={user}
+                onRetry={onRetryMessage}
+              />
             ))}
             <div ref={endRef} />
           </div>
@@ -590,18 +730,29 @@ function ChatCenter({
 
       {activeChannel && (
       <form onSubmit={onSend} className="shrink-0 border-t border-[#dfe5eb] bg-[#edf8fb] px-4 py-3 sm:px-5">
-        {attachedImage && (
-          <div className="mb-2 flex items-center gap-3 rounded-xl border border-[#dfe7ee] bg-white px-3 py-2 shadow-sm">
-            <img src={attachedImage} alt="" className="h-12 w-12 rounded-lg object-cover" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-extrabold text-[#18212d]">{attachedFileName}</span>
-              <span className="block text-xs font-semibold text-[#8d98a6]">Ready to send</span>
-            </span>
-            <button type="button" onClick={onRemoveAttachment} className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8d98a6] hover:bg-[#f3f6f8]" aria-label="Remove attachment">
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+        {attachedFiles.length > 0 && (
+          <div className="mb-2 grid gap-2 sm:grid-cols-2">
+            {attachedFiles.map((attachment) => (
+              <div key={attachment.id} className="flex items-center gap-3 rounded-xl border border-[#dfe7ee] bg-white px-3 py-2 shadow-sm">
+                {attachment.type?.startsWith("image/") ? (
+                  <img src={attachment.dataUrl} alt="" className="h-12 w-12 rounded-lg object-cover" />
+                ) : (
+                  <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-[#eaf7fd] text-[var(--candidate-primary)]">
+                    <FileText className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-extrabold text-[#18212d]">{attachment.name}</span>
+                  <span className="block text-xs font-semibold text-[#8d98a6]">{formatFileSize(attachment.size)}</span>
+                </span>
+                <button type="button" onClick={() => onRemoveAttachment(attachment.id)} className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8d98a6] hover:bg-[#f3f6f8]" aria-label={`Remove ${attachment.name}`}>
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
+        {composerError && <p className="mb-2 text-xs font-bold text-rose-600">{composerError}</p>}
         <div className="flex min-h-12 items-center gap-3 rounded-xl bg-white px-4 shadow-sm ring-1 ring-[#dfe7ee]">
           <textarea
             value={draft}
@@ -615,6 +766,8 @@ function ChatCenter({
             disabled={!activeChannel || sending}
             placeholder={activeChannel ? "Write your message..." : "Select a chat first"}
             rows={1}
+            maxLength={2000}
+            aria-invalid={Boolean(composerError) || undefined}
             className="min-h-11 min-w-0 flex-1 resize-none border-0 bg-transparent py-3 text-sm font-semibold text-[#18212d] outline-none placeholder:text-[#aab4bf]"
           />
           <button type="button" onClick={onAttachClick} className="text-[#aab4bf] transition hover:text-[var(--candidate-primary)]" aria-label="Attach file">
@@ -636,7 +789,7 @@ function ChatCenter({
           </div>
           <button
             type="submit"
-            disabled={(!draft.trim() && !attachedImage) || !activeChannel || sending}
+            disabled={(!draft.trim() && attachedFiles.length === 0) || !activeChannel || sending}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--candidate-primary)] text-white transition hover:bg-[var(--candidate-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="Send message"
           >
@@ -776,6 +929,7 @@ function NewChatDialog({
   onToggleMember,
   groupName,
   setGroupName,
+  errors,
   creating,
   onCreateGroup,
   onSelectDirect,
@@ -828,8 +982,11 @@ function NewChatDialog({
               value={groupName}
               onChange={(event) => setGroupName(event.target.value)}
               placeholder="Group name"
+              maxLength={80}
+              aria-invalid={Boolean(fieldError(errors, "name")) || undefined}
               className="h-11 w-full rounded-xl border border-[#dfe7ee] px-3 text-sm font-semibold text-[#18212d] outline-none focus:ring-4 focus:ring-[#bde9fb]"
             />
+            {fieldError(errors, "name") && <p className="mt-1 text-xs font-bold text-rose-600">{fieldError(errors, "name")}</p>}
             <div className="mt-3 grid max-h-36 gap-1 overflow-y-auto rounded-xl border border-[#e7ebf1] p-1">
               {directChannels.map((channel) => (
                 <label key={channel.id} className="grid cursor-pointer grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2 hover:bg-[#f3f6f8]">
@@ -847,6 +1004,7 @@ function NewChatDialog({
                 </label>
               ))}
             </div>
+            {fieldError(errors, "memberIds") && <p className="mt-2 text-xs font-bold text-rose-600">{fieldError(errors, "memberIds")}</p>}
             <button
               type="button"
               onClick={onCreateGroup}
@@ -882,8 +1040,9 @@ export function Chat() {
   const [isNewChatOpen, setIsNewChatOpen] = useState(false);
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [groupName, setGroupName] = useState("");
-  const [attachedImage, setAttachedImage] = useState("");
-  const [attachedFileName, setAttachedFileName] = useState("");
+  const [attachedFiles, setAttachedFiles] = useState([]);
+  const [composerError, setComposerError] = useState("");
+  const [groupErrors, setGroupErrors] = useState({});
   const [notice, setNotice] = useState("");
   const [isLoadingChannels, setIsLoadingChannels] = useState(true);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
@@ -1006,6 +1165,7 @@ export function Chat() {
     const handleGroupEditedMessage = (payload) => handleEditedMessage(payload?.message || payload);
 
     socket.on("newMessage", handleNewMessage);
+    socket.on("message:new", handleNewMessage);
     socket.on("newGroupMessage", handleNewGroupMessage);
     socket.on("messageDeleted", handleDeletedMessage);
     socket.on("messageEdited", handleEditedMessage);
@@ -1014,6 +1174,7 @@ export function Chat() {
 
     return () => {
       socket.off("newMessage", handleNewMessage);
+      socket.off("message:new", handleNewMessage);
       socket.off("newGroupMessage", handleNewGroupMessage);
       socket.off("messageDeleted", handleDeletedMessage);
       socket.off("messageEdited", handleEditedMessage);
@@ -1066,8 +1227,8 @@ export function Chat() {
     setActiveTab("messages");
     setSharedFilter("allFiles");
     setIsEmojiOpen(false);
-    setAttachedImage("");
-    setAttachedFileName("");
+    setAttachedFiles([]);
+    setComposerError("");
   }, [activeChannel]);
 
   useEffect(() => {
@@ -1090,19 +1251,26 @@ export function Chat() {
   }
 
   function handleToggleMember(memberId) {
+    setGroupErrors((current) => clearFieldError(current, "memberIds"));
     setSelectedMemberIds((current) =>
       current.includes(memberId) ? current.filter((id) => id !== memberId) : [...current, memberId]
     );
   }
 
   async function handleCreateGroup() {
-    const name = groupName.trim();
-    if (!name || selectedMemberIds.length === 0 || isCreatingGroup) return;
+    if (isCreatingGroup) return;
+    const validation = validateForm(chatGroupSchema, { name: groupName, memberIds: selectedMemberIds });
+    if (!validation.data) {
+      setGroupErrors(validation.errors);
+      setError(validation.formError);
+      return;
+    }
 
     setIsCreatingGroup(true);
     setError("");
+    setGroupErrors({});
     try {
-      const response = await createChatGroup({ name, memberIds: selectedMemberIds }, user);
+      const response = await createChatGroup(validation.data, user);
       const createdGroup = response.data.group;
       const nextChannels = await loadChannels({ keepActive: true });
       const nextActive = nextChannels.find((channel) => channel.type === "group" && channel.id === createdGroup?._id);
@@ -1119,25 +1287,44 @@ export function Chat() {
   }
 
   async function handleAttachFile(event) {
-    const file = event.target.files?.[0];
+    const files = [...(event.target.files || [])];
     event.target.value = "";
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      showNotice("Only image attachments are supported right now.");
+    if (files.length === 0) return;
+    if (attachedFiles.length >= CHAT_MAX_ATTACHMENTS) {
+      showNotice(`Attach up to ${CHAT_MAX_ATTACHMENTS} files at once.`);
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      showNotice("Please choose an image under 2MB.");
-      return;
+    const room = CHAT_MAX_ATTACHMENTS - attachedFiles.length;
+    const selectedFiles = files.slice(0, room);
+    const attachments = [];
+
+    for (const file of selectedFiles) {
+      const fileError = validateChatFile(file);
+      if (fileError) {
+        showNotice(fileError);
+        continue;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        attachments.push({
+          id: createClientMessageId(),
+          name: file.name,
+          type: file.type || "application/octet-stream",
+          size: file.size,
+          dataUrl: String(dataUrl)
+        });
+      } catch {
+        showNotice(`Could not read ${file.name}.`);
+      }
     }
 
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      setAttachedImage(String(dataUrl));
-      setAttachedFileName(file.name);
-      showNotice("Image attached.");
-    } catch {
-      showNotice("Could not read that image.");
+    if (attachments.length > 0) {
+      setAttachedFiles((current) => [...current, ...attachments]);
+      setComposerError("");
+      showNotice(attachments.length === 1 ? "File attached." : `${attachments.length} files attached.`);
+    }
+    if (files.length > selectedFiles.length) {
+      showNotice(`Only ${room} more attachment${room === 1 ? "" : "s"} can be added.`);
     }
   }
 
@@ -1147,34 +1334,115 @@ export function Chat() {
     setQuery("");
   }
 
-  async function handleSendMessage(event) {
-    event.preventDefault();
-    const text = draft.trim();
-    if ((!text && !attachedImage) || !activeChannel || isSending) return;
+  function buildOptimisticMessage(payload, status = "sending", errorMessage = "") {
+    const createdAt = new Date().toISOString();
+    const optimisticAttachments = payload.attachments.map((attachment) => ({
+      name: attachment.name,
+      contentType: attachment.type,
+      size: attachment.size,
+      url: attachment.dataUrl,
+      dataUrl: attachment.dataUrl
+    }));
+    const imageAttachment = optimisticAttachments.find((attachment) => attachment.contentType?.startsWith("image/"));
+    const sender = {
+      _id: chatUser?._id || `fastapi:${user?.id || ""}`,
+      appUserId: chatUser?.appUserId || `fastapi:${user?.id || ""}`,
+      email: chatUser?.email || user?.email || "",
+      username: getUserDisplayName(chatUser || user),
+      displayName: getUserDisplayName(chatUser || user),
+      profilePicture: chatUser?.profilePicture
+    };
+
+    return {
+      _id: payload.clientMessageId,
+      clientMessageId: payload.clientMessageId,
+      sender,
+      receiver: activeChannel.type === "direct" ? activeChannel.id : undefined,
+      group: activeChannel.type === "group" ? activeChannel.id : undefined,
+      text: payload.text,
+      image: imageAttachment?.url || "",
+      attachments: optimisticAttachments,
+      createdAt,
+      timestamp: createdAt,
+      __status: status,
+      __error: errorMessage,
+      __retryPayload: payload
+    };
+  }
+
+  async function sendPreparedMessage(payload, { appendOptimistic = true } = {}) {
+    if (!activeChannel) return;
+    if (appendOptimistic) {
+      setMessages((current) => appendUniqueMessage(current, buildOptimisticMessage(payload)));
+    }
 
     setIsSending(true);
     setError("");
     try {
-      const payload = { text, ...(attachedImage ? { image: attachedImage } : {}) };
       const response =
         activeChannel.type === "group"
           ? await sendGroupMessage(activeChannel.id, payload, user)
           : await sendDirectMessage(activeChannel.id, payload, user);
       setMessages((current) => appendUniqueMessage(current, response.data.message));
-      setDraft("");
-      setAttachedImage("");
-      setAttachedFileName("");
       setIsEmojiOpen(false);
     } catch (err) {
-      setError(getChatErrorMessage(err));
+      const message = getChatErrorMessage(err);
+      setMessages((current) =>
+        current.map((item) =>
+          item.clientMessageId === payload.clientMessageId
+            ? buildOptimisticMessage(payload, "failed", message)
+            : item
+        )
+      );
+      setError(message);
     } finally {
       setIsSending(false);
     }
   }
 
+  async function handleSendMessage(event) {
+    event.preventDefault();
+    if (!activeChannel || isSending) return;
+
+    const validation = validateForm(chatMessageSchema, { text: draft, attachments: attachedFiles });
+    if (!validation.data) {
+      setComposerError(validation.formError);
+      return;
+    }
+
+    const payload = {
+      text: validation.data.text,
+      attachments: validation.data.attachments,
+      clientMessageId: createClientMessageId()
+    };
+    setDraft("");
+    setAttachedFiles([]);
+    setComposerError("");
+    await sendPreparedMessage(payload);
+  }
+
+  async function handleRetryMessage(message) {
+    if (!message.__retryPayload || isSending) return;
+    setMessages((current) =>
+      current.map((item) =>
+        isSameMessage(item, message)
+          ? { ...item, __status: "sending", __error: "" }
+          : item
+      )
+    );
+    await sendPreparedMessage(message.__retryPayload, { appendOptimistic: false });
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--candidate-surface-soft)]" data-chat-shell>
-      <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleAttachFile} />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"
+        multiple
+        className="hidden"
+        onChange={handleAttachFile}
+      />
       {notice && (
         <div className="fixed right-4 top-4 z-50 rounded-xl border border-[#bde9fb] bg-white px-4 py-3 text-sm font-extrabold text-[#18212d] shadow-xl">
           {notice}
@@ -1234,7 +1502,10 @@ export function Chat() {
           messages={messages}
           loading={isLoadingMessages}
           draft={draft}
-          setDraft={setDraft}
+          setDraft={(value) => {
+            setDraft(value);
+            setComposerError("");
+          }}
           sending={isSending}
           onSend={handleSendMessage}
           user={user}
@@ -1246,17 +1517,16 @@ export function Chat() {
           onEmojiSelect={(emoji) => {
             setDraft((current) => `${current}${emoji}`);
             setIsEmojiOpen(false);
+            setComposerError("");
           }}
           onAttachClick={() => fileInputRef.current?.click()}
-          attachedImage={attachedImage}
-          attachedFileName={attachedFileName}
-          onRemoveAttachment={() => {
-            setAttachedImage("");
-            setAttachedFileName("");
-          }}
+          attachedFiles={attachedFiles}
+          onRemoveAttachment={(attachmentId) => setAttachedFiles((current) => current.filter((attachment) => attachment.id !== attachmentId))}
+          composerError={composerError}
           sharedOpen={isSharedOpen}
           onToggleShared={() => setIsSharedOpen((current) => !current)}
           onOpenNewChat={() => setIsNewChatOpen(true)}
+          onRetryMessage={handleRetryMessage}
         />
         {isSharedOpen && (
           <SharedFilesPanel
@@ -1275,7 +1545,11 @@ export function Chat() {
         selectedMemberIds={selectedMemberIds}
         onToggleMember={handleToggleMember}
         groupName={groupName}
-        setGroupName={setGroupName}
+        setGroupName={(value) => {
+          setGroupName(value);
+          setGroupErrors((current) => clearFieldError(current, "name"));
+        }}
+        errors={groupErrors}
         creating={isCreatingGroup}
         onCreateGroup={handleCreateGroup}
         onSelectDirect={handleSelectDirect}

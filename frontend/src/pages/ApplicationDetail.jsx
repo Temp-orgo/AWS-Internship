@@ -14,6 +14,7 @@ import { Alert } from "../components/Alert";
 import { StatusBadge } from "../components/StatusBadge";
 import { DOCUMENT_TYPES } from "../constants";
 import { isDirectDocumentsApplication } from "../utils/systemApplications";
+import { clearFieldError, cvAnalysisSchema, fieldError, validateDocumentFile, validateForm } from "../validation/forms";
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -45,6 +46,8 @@ export function ApplicationDetail() {
   const [isUploading, setIsUploading] = useState(false);
   const [activeDocumentId, setActiveDocumentId] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
   const [uploadInputKey, setUploadInputKey] = useState(0);
 
   const txtCvDocuments = useMemo(
@@ -86,6 +89,11 @@ export function ApplicationDetail() {
   async function uploadDocument(selectedFile) {
     const fileToUpload = selectedFile || uploadFile;
     if (!fileToUpload || isUploading) return;
+    const fileError = validateDocumentFile(fileToUpload);
+    if (fileError) {
+      setError(fileError);
+      return;
+    }
     setError("");
     setSuccess("");
     setIsUploading(true);
@@ -141,11 +149,18 @@ export function ApplicationDetail() {
     event.preventDefault();
     setError("");
     setSuccess("");
+    const validation = validateForm(cvAnalysisSchema, { selectedDocumentId, cvText });
+    if (!validation.data) {
+      setFieldErrors(validation.errors);
+      setError(validation.formError);
+      return;
+    }
+    setFieldErrors({});
     setIsAnalyzing(true);
     try {
-      const payload = selectedDocumentId
+      const payload = validation.data.selectedDocumentId
         ? { document_id: Number(selectedDocumentId) }
-        : { cv_text: cvText };
+        : { cv_text: validation.data.cvText };
       const response = await api.post(`/applications/${id}/ai/analyze`, payload);
       setAnalysis(normalizeAnalysis(response.data));
       setSuccess("AI analysis complete");
@@ -158,11 +173,14 @@ export function ApplicationDetail() {
 
   async function generateQuestions() {
     setError("");
+    setIsGeneratingQuestions(true);
     try {
       const response = await api.post(`/applications/${id}/ai/interview-questions?count=5`);
       setQuestions(asArray(response.data));
     } catch (err) {
       setError(getErrorMessage(err));
+    } finally {
+      setIsGeneratingQuestions(false);
     }
   }
 
@@ -315,7 +333,11 @@ export function ApplicationDetail() {
               <span className="text-sm font-medium text-zinc-700">Uploaded .txt CV</span>
               <select
                 value={selectedDocumentId}
-                onChange={(event) => setSelectedDocumentId(event.target.value)}
+                onChange={(event) => {
+                  setSelectedDocumentId(event.target.value);
+                  setFieldErrors((current) => clearFieldError(current, "cvText"));
+                }}
+                aria-invalid={Boolean(fieldError(fieldErrors, "cvText")) || undefined}
                 className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
               >
                 <option value="">Use pasted CV text</option>
@@ -330,9 +352,14 @@ export function ApplicationDetail() {
                 rows="8"
                 value={cvText}
                 disabled={Boolean(selectedDocumentId)}
-                onChange={(event) => setCvText(event.target.value)}
+                onChange={(event) => {
+                  setCvText(event.target.value);
+                  setFieldErrors((current) => clearFieldError(current, "cvText"));
+                }}
+                aria-invalid={Boolean(fieldError(fieldErrors, "cvText")) || undefined}
                 className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200 disabled:bg-zinc-100"
               />
+              {fieldError(fieldErrors, "cvText") && <p className="mt-1 text-xs font-semibold text-rose-600">{fieldError(fieldErrors, "cvText")}</p>}
             </label>
             <button
               type="submit"
@@ -386,10 +413,11 @@ export function ApplicationDetail() {
             <button
               type="button"
               onClick={generateQuestions}
+              disabled={isGeneratingQuestions}
               className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-100"
             >
               <MessageSquareText className="h-4 w-4" />
-              Generate interview questions
+              {isGeneratingQuestions ? "Generating questions" : "Generate interview questions"}
             </button>
             {questions.length > 0 && (
               <div className="mt-4 space-y-3">
