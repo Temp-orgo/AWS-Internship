@@ -90,6 +90,20 @@ function normalizeList(value) {
   return Array.isArray(value) ? value.map(String) : [];
 }
 
+function normalizeAttachments(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((attachment) => attachment && attachment.url)
+    .map((attachment) => ({
+      name: cleanOptionalString(attachment.name) || "attachment",
+      contentType: cleanOptionalString(attachment.contentType || attachment.type),
+      size: Number(attachment.size || 0),
+      url: attachment.url,
+      s3Key: cleanOptionalString(attachment.s3Key),
+      storage: cleanOptionalString(attachment.storage),
+    }));
+}
+
 function byCreatedAtAsc(a, b) {
   return (
     new Date(a.createdAt || a.timestamp || 0) -
@@ -297,6 +311,7 @@ export const messagesRepo = {
       clientMessageId: cleanOptionalString(data.clientMessageId),
       text: data.text || "",
       image: data.image,
+      attachments: normalizeAttachments(data.attachments),
       seen: data.seen ?? false,
       seenBy: normalizeList(data.seenBy),
       edited: data.edited ?? false,

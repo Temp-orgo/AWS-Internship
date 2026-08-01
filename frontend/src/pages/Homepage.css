@@ -322,6 +322,17 @@
   color: rgba(82, 103, 122, 0.76);
 }
 
+.homepage-search__control input[aria-invalid="true"] {
+  color: #9f1239;
+}
+
+.homepage-search__error {
+  margin-top: 0.45rem;
+  color: #be123c;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
 .homepage-search__control button {
   min-height: 2.5rem;
   border: 0;

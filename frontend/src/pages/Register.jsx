@@ -9,6 +9,7 @@ import { useAuth } from "../context/AuthContext";
 import { USER_ROLES } from "../constants";
 import { getRoleHomePath } from "../routes/RoleHomeRedirect";
 import { getPasswordValidationState, isPasswordValid, getPasswordStrength } from "../utils/passwordValidation";
+import { clearFieldError, fieldError, registerSchema, validateForm } from "../validation/forms";
 
 
 export function Register() {
@@ -16,6 +17,7 @@ export function Register() {
   const navigate = useNavigate();
   const [form, setForm] = useState({ full_name: "", email: "", password: "", confirmPassword: "", role: "candidate" });
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [isLoading, setIsLoading] = useState(false);
 
   const { isAuthenticated, user } = useAuth();
@@ -27,14 +29,22 @@ export function Register() {
 
   function updateField(field, value) {
     setForm((current) => ({ ...current, [field]: value }));
+    setFieldErrors((current) => clearFieldError(current, field));
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
+    const validation = validateForm(registerSchema, form);
+    if (!validation.data) {
+      setFieldErrors(validation.errors);
+      setError(validation.formError);
+      return;
+    }
+    setFieldErrors({});
     setIsLoading(true);
     try {
-      const user = await register(form);
+      const user = await register(validation.data);
       navigate(getRoleHomePath(user.role));
     } catch (err) {
       setError(getErrorMessage(err));
@@ -83,8 +93,10 @@ export function Register() {
               <input
                 value={form.full_name}
                 onChange={(event) => updateField("full_name", event.target.value)}
+                aria-invalid={Boolean(fieldError(fieldErrors, "full_name")) || undefined}
                 className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
               />
+              {fieldError(fieldErrors, "full_name") && <p className="mt-1 text-xs font-semibold text-rose-600">{fieldError(fieldErrors, "full_name")}</p>}
             </label>
             <label className="block">
               <span className="text-sm font-medium text-zinc-700">Email</span>
@@ -93,8 +105,10 @@ export function Register() {
                 required
                 value={form.email}
                 onChange={(event) => updateField("email", event.target.value)}
+                aria-invalid={Boolean(fieldError(fieldErrors, "email")) || undefined}
                 className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
               />
+              {fieldError(fieldErrors, "email") && <p className="mt-1 text-xs font-semibold text-rose-600">{fieldError(fieldErrors, "email")}</p>}
             </label>
             <label className="block">
               <span className="text-sm font-medium text-zinc-700">Password</span>
@@ -103,8 +117,10 @@ export function Register() {
                 required
                 value={form.password}
                 onChange={(event) => updateField("password", event.target.value)}
+                aria-invalid={Boolean(fieldError(fieldErrors, "password")) || undefined}
                 className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
               />
+              {fieldError(fieldErrors, "password") && <p className="mt-1 text-xs font-semibold text-rose-600">{fieldError(fieldErrors, "password")}</p>}
             </label>
 
             {form.password && (
@@ -135,8 +151,10 @@ export function Register() {
                 required
                 value={form.confirmPassword}
                 onChange={(event) => updateField("confirmPassword", event.target.value)}
+                aria-invalid={Boolean(fieldError(fieldErrors, "confirmPassword")) || undefined}
                 className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
               />
+              {fieldError(fieldErrors, "confirmPassword") && <p className="mt-1 text-xs font-semibold text-rose-600">{fieldError(fieldErrors, "confirmPassword")}</p>}
               {form.confirmPassword && !passwordsMatch && (
                 <p className="text-xs text-red-500 mt-1">Passwords do not match.</p>
               )}
@@ -147,6 +165,7 @@ export function Register() {
               <select
                 value={form.role}
                 onChange={(event) => updateField("role", event.target.value)}
+                aria-invalid={Boolean(fieldError(fieldErrors, "role")) || undefined}
                 className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
               >
                 {USER_ROLES.map((role) => (
@@ -155,6 +174,7 @@ export function Register() {
                   </option>
                 ))}
               </select>
+              {fieldError(fieldErrors, "role") && <p className="mt-1 text-xs font-semibold text-rose-600">{fieldError(fieldErrors, "role")}</p>}
             </label>
             <button
               type="submit"

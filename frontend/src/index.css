@@ -106,6 +106,12 @@ textarea {
   outline-color: var(--atlas-blue);
 }
 
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: #e11d48;
+}
+
 @layer base {
   ::selection {
     background: rgba(65, 201, 226, 0.34);
@@ -500,6 +506,24 @@ textarea {
     background: white;
     border-color: var(--atlas-blue);
     box-shadow: 0 0 0 3px rgba(0, 141, 218, 0.1);
+  }
+
+  .app-sidebar__search-input[aria-invalid="true"] {
+    border-color: #e11d48;
+    box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.1);
+  }
+
+  .app-sidebar__search-error {
+    margin-top: 0.35rem;
+    padding-inline: 0.25rem;
+    color: #be123c;
+    font-size: 0.72rem;
+    font-weight: 800;
+    line-height: 1.35;
+  }
+
+  .app-sidebar.is-collapsed .app-sidebar__search-error {
+    display: none;
   }
 
   .app-nav {
@@ -966,6 +990,11 @@ textarea {
     box-shadow: 0 0 0 4px rgba(0, 141, 218, 0.14);
   }
 
+  .candidate-control[aria-invalid="true"] {
+    border-color: #e11d48;
+    box-shadow: 0 0 0 4px rgba(225, 29, 72, 0.1);
+  }
+
   .candidate-helper {
     margin-top: 0.4rem;
     color: var(--candidate-muted);
@@ -1180,6 +1209,11 @@ textarea {
     box-shadow: 0 0 0 4px rgba(20, 184, 166, 0.16);
   }
 
+  .profile-field__control:has([aria-invalid="true"]) {
+    border-color: #e11d48;
+    box-shadow: 0 0 0 4px rgba(225, 29, 72, 0.1);
+  }
+
   .profile-input {
     min-width: 0;
     width: 100%;
@@ -1230,6 +1264,11 @@ textarea {
     outline: 0 !important;
     --tw-ring-shadow: 0 0 #0000 !important;
     --tw-ring-offset-shadow: 0 0 #0000 !important;
+  }
+
+  .profile-textarea[aria-invalid="true"] {
+    border-color: #e11d48;
+    box-shadow: 0 0 0 4px rgba(225, 29, 72, 0.1);
   }
 
   .profile-field__helper {

@@ -7,6 +7,7 @@ import { Alert } from "../components/Alert";
 import { AppFooter } from "../components/AppFooter";
 import { useAuth } from "../context/AuthContext";
 import { getRoleHomePath } from "../routes/RoleHomeRedirect";
+import { clearFieldError, fieldError, loginSchema, validateForm } from "../validation/forms";
 
 function canReturnToPath(pathname, role) {
   if (!pathname || pathname === "/login" || pathname === "/register" || pathname === "/unauthorized") {
@@ -26,6 +27,7 @@ export function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [isLoading, setIsLoading] = useState(false);
 
   if (isAuthenticated) {
@@ -36,9 +38,16 @@ export function Login() {
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
+    const validation = validateForm(loginSchema, { email, password });
+    if (!validation.data) {
+      setFieldErrors(validation.errors);
+      setError(validation.formError);
+      return;
+    }
+    setFieldErrors({});
     setIsLoading(true);
     try {
-      const user = await login(email, password);
+      const user = await login(validation.data.email, validation.data.password);
       const nextPath = location.state?.from?.pathname;
       navigate(canReturnToPath(nextPath, user.role) ? nextPath : getRoleHomePath(user.role), { replace: true });
     } catch (err) {
@@ -69,9 +78,14 @@ export function Login() {
               type="email"
               required
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setFieldErrors((current) => clearFieldError(current, "email"));
+              }}
+              aria-invalid={Boolean(fieldError(fieldErrors, "email")) || undefined}
               className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
             />
+            {fieldError(fieldErrors, "email") && <p className="mt-1 text-xs font-semibold text-rose-600">{fieldError(fieldErrors, "email")}</p>}
           </label>
           <label className="block">
             <span className="text-sm font-medium text-zinc-700">Password</span>
@@ -79,9 +93,14 @@ export function Login() {
               type="password"
               required
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                setFieldErrors((current) => clearFieldError(current, "password"));
+              }}
+              aria-invalid={Boolean(fieldError(fieldErrors, "password")) || undefined}
               className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
             />
+            {fieldError(fieldErrors, "password") && <p className="mt-1 text-xs font-semibold text-rose-600">{fieldError(fieldErrors, "password")}</p>}
           </label>
           <button
             type="submit"

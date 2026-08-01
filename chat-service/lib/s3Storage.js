@@ -16,6 +16,33 @@ const uploadPrefix = (process.env.CHAT_UPLOAD_PREFIX || "chat-service").replace(
 const maxImageBytes = Number(
   process.env.CHAT_MAX_IMAGE_BYTES || 5 * 1024 * 1024,
 );
+const maxAttachmentBytes = Number(
+  process.env.CHAT_MAX_ATTACHMENT_BYTES || maxImageBytes,
+);
+const allowedAttachmentTypes = new Set(
+  (
+    process.env.CHAT_ALLOWED_ATTACHMENT_TYPES ||
+    [
+      "image/jpeg",
+      "image/png",
+      "image/gif",
+      "image/webp",
+      "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.ms-powerpoint",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "text/plain",
+      "text/csv",
+      "application/zip",
+    ].join(",")
+  )
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean),
+);
 
 const hasStaticCredentials =
   Boolean(process.env.AWS_ACCESS_KEY_ID) &&
@@ -56,13 +83,55 @@ function extensionForContentType(contentType) {
   }`;
 }
 
-function parseImagePayload(value) {
+function contentTypeFromFileName(fileName) {
+  const extension = path.extname(String(fileName || "")).toLowerCase();
+  if (extension === ".jpg" || extension === ".jpeg") return "image/jpeg";
+  if (extension === ".png") return "image/png";
+  if (extension === ".gif") return "image/gif";
+  if (extension === ".webp") return "image/webp";
+  if (extension === ".pdf") return "application/pdf";
+  if (extension === ".doc") return "application/msword";
+  if (extension === ".docx")
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  if (extension === ".xls") return "application/vnd.ms-excel";
+  if (extension === ".xlsx")
+    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (extension === ".ppt") return "application/vnd.ms-powerpoint";
+  if (extension === ".pptx")
+    return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+  if (extension === ".txt") return "text/plain";
+  if (extension === ".csv") return "text/csv";
+  if (extension === ".zip") return "application/zip";
+  return "application/octet-stream";
+}
+
+function cleanFileName(value) {
+  return (
+    String(value || "attachment")
+      .replace(/[\\/:*?"<>|]/g, "-")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 180) || "attachment"
+  );
+}
+
+function attachmentValidationError(message) {
+  const error = new Error(message);
+  error.name = "AttachmentValidationError";
+  return error;
+}
+
+export function isAttachmentValidationError(error) {
+  return error?.name === "AttachmentValidationError";
+}
+
+function parseDataPayload(value, fallbackContentType = "application/octet-stream") {
   const input = String(value || "").trim();
   if (!input || isHttpUrl(input)) return null;
 
   const dataUriMatch = input.match(DATA_URI_PATTERN);
   if (dataUriMatch) {
-    const contentType = dataUriMatch[1] || "application/octet-stream";
+    const contentType = dataUriMatch[1] || fallbackContentType;
     const isBase64 = Boolean(dataUriMatch[2]);
     const body = dataUriMatch[3] || "";
     return {
@@ -74,7 +143,7 @@ function parseImagePayload(value) {
   }
 
   return {
-    contentType: "image/jpeg",
+    contentType: fallbackContentType,
     buffer: Buffer.from(input, "base64"),
   };
 }
@@ -87,19 +156,83 @@ function publicUrlForKey(key) {
 
 export async function uploadImageToS3(value, { folder, ownerId } = {}) {
   if (!value || isHttpUrl(value)) return value;
-  if (!bucket) return value;
+  const attachment = await uploadAttachmentToS3(
+    {
+      name: "image",
+      contentType: "image/jpeg",
+      dataUrl: value,
+    },
+    { folder: folder || "images", ownerId, maxBytes: maxImageBytes },
+  );
+  return attachment?.url || value;
+}
 
-  const parsed = parseImagePayload(value);
-  if (!parsed) return value;
-  if (parsed.buffer.length > maxImageBytes) {
-    throw new Error(`Image upload exceeds ${maxImageBytes} bytes.`);
+export async function uploadAttachmentToS3(
+  value,
+  { folder, ownerId, maxBytes = maxAttachmentBytes } = {},
+) {
+  if (!value) return null;
+
+  if (typeof value === "string") {
+    if (isHttpUrl(value)) {
+      return {
+        name: "attachment",
+        contentType: "application/octet-stream",
+        size: 0,
+        url: value,
+      };
+    }
+    value = {
+      name: "attachment",
+      contentType: "application/octet-stream",
+      dataUrl: value,
+    };
   }
 
+  const name = cleanFileName(value.name || value.fileName);
+  const declaredContentType = value.contentType || value.type || "";
+  const inferredContentType = contentTypeFromFileName(name);
+  const contentType =
+    !declaredContentType || declaredContentType === "application/octet-stream"
+      ? inferredContentType
+      : declaredContentType;
+  const source = value.dataUrl || value.data || value.base64 || value.url;
+
+  if (isHttpUrl(source)) {
+    return {
+      name,
+      contentType,
+      size: Number(value.size || 0),
+      url: source,
+    };
+  }
+
+  if (!allowedAttachmentTypes.has(contentType)) {
+    throw attachmentValidationError(`Attachment type ${contentType} is not allowed.`);
+  }
+
+  const parsed = parseDataPayload(source, contentType);
+  if (!parsed) return null;
+  if (parsed.buffer.length > maxBytes) {
+    throw attachmentValidationError(`Attachment upload exceeds ${maxBytes} bytes.`);
+  }
+
+  if (!bucket) {
+    return {
+      name,
+      contentType: parsed.contentType,
+      size: parsed.buffer.length,
+      url: source,
+      storage: "inline",
+    };
+  }
+
+  const extension = path.extname(name) || extensionForContentType(parsed.contentType);
   const objectKey = path.posix.join(
     uploadPrefix,
-    folder || "images",
+    folder || "attachments",
     String(ownerId || "anonymous"),
-    `${crypto.randomUUID()}${extensionForContentType(parsed.contentType)}`,
+    `${crypto.randomUUID()}${extension}`,
   );
 
   await s3.send(
@@ -108,8 +241,23 @@ export async function uploadImageToS3(value, { folder, ownerId } = {}) {
       Key: objectKey,
       Body: parsed.buffer,
       ContentType: parsed.contentType,
+      ContentDisposition: `inline; filename="${name.replace(/"/g, "")}"`,
     }),
   );
 
-  return publicUrlForKey(objectKey);
+  return {
+    name,
+    contentType: parsed.contentType,
+    size: parsed.buffer.length,
+    url: publicUrlForKey(objectKey),
+    s3Key: objectKey,
+  };
+}
+
+export async function uploadAttachmentsToS3(attachments, options = {}) {
+  const values = Array.isArray(attachments) ? attachments : [];
+  const uploaded = await Promise.all(
+    values.map((attachment) => uploadAttachmentToS3(attachment, options)),
+  );
+  return uploaded.filter(Boolean);
 }

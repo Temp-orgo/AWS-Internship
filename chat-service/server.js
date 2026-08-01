@@ -16,6 +16,10 @@ import {
   populateMessageSender,
   usersRepo,
 } from "./repositories/chatRepository.js";
+import {
+  buildStoredMessagePayload,
+  messagePayloadErrorResponse,
+} from "./lib/messagePayload.js";
 
 import userRouter from "./routes/userRoutes.js";
 import messageRouter from "./routes/messageRoutes.js";
@@ -60,6 +64,9 @@ export const io = new Server(server, {
     origin: chatCorsOrigins,
     // methods: ["GET", "POST"],
   },
+  maxHttpBufferSize: Number(
+    process.env.CHAT_SOCKET_MAX_BUFFER_BYTES || 24 * 1024 * 1024,
+  ),
 });
 
 // Store online users by every stable alias we know about:
@@ -108,20 +115,26 @@ async function sendTextMessage({
   conversationId,
   senderId,
   content,
+  image,
+  attachments,
   clientMessageId,
 }) {
-  const text = String(content || "").trim();
-  if (!text) {
-    throw new Error("message_content_required");
-  }
-
   const conversation = await getConversationForUser(conversationId, senderId);
+  const storedPayload = await buildStoredMessagePayload({
+    text: content,
+    image,
+    attachments,
+    folder: conversation.type === "group" ? "group-messages" : "messages",
+    ownerId: senderId,
+  });
 
   if (conversation.type === "group") {
     const message = await messagesRepo.create({
       sender: senderId,
       group: conversation.group._id,
-      text,
+      text: storedPayload.text,
+      image: storedPayload.image,
+      attachments: storedPayload.attachments,
       seenBy: [senderId],
       clientMessageId,
     });
@@ -141,7 +154,9 @@ async function sendTextMessage({
   const message = await messagesRepo.create({
     sender: senderId,
     receiver: conversation.receiver._id,
-    text,
+    text: storedPayload.text,
+    image: storedPayload.image,
+    attachments: storedPayload.attachments,
     clientMessageId,
   });
 
@@ -222,6 +237,10 @@ io.on("connection", (socket) => {
 
         content: payload.content,
 
+        image: payload.image,
+
+        attachments: payload.attachments,
+
         clientMessageId: payload.clientMessageId,
       });
 
@@ -250,6 +269,7 @@ io.on("connection", (socket) => {
         message,
       });
     } catch (error) {
+      const payloadError = messagePayloadErrorResponse(error);
       messagesTotal.labels("failed").inc();
 
       stopTimer({
@@ -267,7 +287,7 @@ io.on("connection", (socket) => {
         ok: false,
         error: {
           code: error.message,
-          message: "Unable to send message",
+          message: payloadError?.body?.message || "Unable to send message",
         },
       });
     }
@@ -298,7 +318,7 @@ io.on("connection", (socket) => {
 // Middleware
 app.use(
   express.json({
-    limit: "4mb",
+    limit: process.env.CHAT_JSON_LIMIT || "24mb",
   }),
 );
 app.use(cors({ origin: chatCorsOrigins }));

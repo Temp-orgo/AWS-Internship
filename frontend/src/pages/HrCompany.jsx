@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { createCompany, getMyCompany, updateCompany } from "../api/companies";
 import { getErrorMessage } from "../api/client";
 import { Alert } from "../components/Alert";
+import { clearFieldError, companyProfileSchema, fieldError, validateForm } from "../validation/forms";
 
 const emptyForm = {
   name: "",
@@ -41,6 +42,7 @@ export function HrCompany() {
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -69,21 +71,22 @@ export function HrCompany() {
 
   function updateField(field, value) {
     setForm((current) => ({ ...current, [field]: value }));
+    setFieldErrors((current) => clearFieldError(current, field));
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
     setSuccess("");
+    const validation = validateForm(companyProfileSchema, form);
+    if (!validation.data) {
+      setFieldErrors(validation.errors);
+      setError(validation.formError);
+      return;
+    }
+    setFieldErrors({});
     setIsSaving(true);
-    const payload = {
-      ...form,
-      description: form.description || null,
-      website: form.website || null,
-      industry: form.industry || null,
-      location: form.location || null,
-      logo_url: form.logo_url || null
-    };
+    const payload = validation.data;
 
     const companyId = getCompanyId(company);
     try {
@@ -115,6 +118,8 @@ export function HrCompany() {
   }
 
   if (isLoading) return <p className="text-sm text-zinc-500">Loading company profile</p>;
+  const inputClassName = "mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200";
+  const errorClassName = "mt-1 text-xs font-semibold text-rose-600";
 
   return (
     <div className="space-y-6">
@@ -136,16 +141,20 @@ export function HrCompany() {
               required
               value={form.name}
               onChange={(event) => updateField("name", event.target.value)}
-              className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+              aria-invalid={Boolean(fieldError(fieldErrors, "name")) || undefined}
+              className={inputClassName}
             />
+            {fieldError(fieldErrors, "name") && <p className={errorClassName}>{fieldError(fieldErrors, "name")}</p>}
           </label>
           <label className="block">
             <span className="text-sm font-medium text-zinc-700">Industry</span>
             <input
               value={form.industry}
               onChange={(event) => updateField("industry", event.target.value)}
-              className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+              aria-invalid={Boolean(fieldError(fieldErrors, "industry")) || undefined}
+              className={inputClassName}
             />
+            {fieldError(fieldErrors, "industry") && <p className={errorClassName}>{fieldError(fieldErrors, "industry")}</p>}
           </label>
         </div>
 
@@ -155,16 +164,20 @@ export function HrCompany() {
             <input
               value={form.website}
               onChange={(event) => updateField("website", event.target.value)}
-              className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+              aria-invalid={Boolean(fieldError(fieldErrors, "website")) || undefined}
+              className={inputClassName}
             />
+            {fieldError(fieldErrors, "website") && <p className={errorClassName}>{fieldError(fieldErrors, "website")}</p>}
           </label>
           <label className="block">
             <span className="text-sm font-medium text-zinc-700">Location</span>
             <input
               value={form.location}
               onChange={(event) => updateField("location", event.target.value)}
-              className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+              aria-invalid={Boolean(fieldError(fieldErrors, "location")) || undefined}
+              className={inputClassName}
             />
+            {fieldError(fieldErrors, "location") && <p className={errorClassName}>{fieldError(fieldErrors, "location")}</p>}
           </label>
         </div>
 
@@ -173,8 +186,10 @@ export function HrCompany() {
           <input
             value={form.logo_url}
             onChange={(event) => updateField("logo_url", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(fieldErrors, "logo_url")) || undefined}
+            className={inputClassName}
           />
+          {fieldError(fieldErrors, "logo_url") && <p className={errorClassName}>{fieldError(fieldErrors, "logo_url")}</p>}
         </label>
 
         <label className="block">
@@ -183,8 +198,10 @@ export function HrCompany() {
             rows="6"
             value={form.description}
             onChange={(event) => updateField("description", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(fieldErrors, "description")) || undefined}
+            className={inputClassName}
           />
+          {fieldError(fieldErrors, "description") && <p className={errorClassName}>{fieldError(fieldErrors, "description")}</p>}
         </label>
 
         <button
