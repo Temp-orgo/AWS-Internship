@@ -2,6 +2,8 @@ import { LogOut, X, BriefcaseBusiness, MessageCircle, Search } from "lucide-reac
 import { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 
+import { parseWorkspaceSearch } from "../validation/forms";
+
 function MobileLinkBrand({ appLabel }) {
   return (
     <div className="app-brand">
@@ -43,6 +45,7 @@ export function MobileSidebarDrawer({ isOpen, onClose, user, navItems, appLabel,
   const drawerRef = useRef(null);
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  const [searchError, setSearchError] = useState("");
 
   useEffect(() => {
     function handleKeyDown(e) {
@@ -73,9 +76,14 @@ export function MobileSidebarDrawer({ isOpen, onClose, user, navItems, appLabel,
 
   function handleSearchSubmit(event) {
     event.preventDefault();
-    const normalizedQuery = query.trim();
+    const parsed = parseWorkspaceSearch(query);
+    if (parsed.error) {
+      setSearchError(parsed.error);
+      return;
+    }
+    setSearchError("");
     onClose();
-    navigate(normalizedQuery ? `/search?q=${encodeURIComponent(normalizedQuery)}` : "/search");
+    navigate(parsed.query ? `/search?q=${encodeURIComponent(parsed.query)}` : "/search");
   }
 
   if (!isOpen) return null;
@@ -118,12 +126,18 @@ export function MobileSidebarDrawer({ isOpen, onClose, user, navItems, appLabel,
             <input
               type="text"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setSearchError("");
+              }}
               placeholder="Search workspace"
+              maxLength={80}
               className="app-sidebar__search-input"
               aria-label="Search workspace"
+              aria-invalid={Boolean(searchError) || undefined}
             />
           </div>
+          {searchError && <p className="app-sidebar__search-error">{searchError}</p>}
         </form>
 
         <div className="app-sidebar__scroll-area">

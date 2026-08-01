@@ -139,36 +139,40 @@ export function CandidateSpinner({ label }) {
   );
 }
 
-export function FieldShell({ label, helper, children }) {
+export function FieldShell({ label, helper, error, children }) {
   return (
     <label className="candidate-field">
       <span className="candidate-label">{label}</span>
       {children}
-      {helper && <span className="candidate-helper">{helper}</span>}
+      {error ? (
+        <span className="candidate-helper text-rose-600">{error}</span>
+      ) : (
+        helper && <span className="candidate-helper">{helper}</span>
+      )}
     </label>
   );
 }
 
-export function CandidateInput({ label, helper, ...props }) {
+export function CandidateInput({ label, helper, error, ...props }) {
   return (
-    <FieldShell label={label} helper={helper}>
-      <input className="candidate-control" {...props} />
+    <FieldShell label={label} helper={helper} error={error}>
+      <input className="candidate-control" aria-invalid={Boolean(error) || undefined} {...props} />
     </FieldShell>
   );
 }
 
-export function CandidateSelect({ label, helper, children, ...props }) {
+export function CandidateSelect({ label, helper, error, children, ...props }) {
   return (
-    <FieldShell label={label} helper={helper}>
-      <select className="candidate-control" {...props}>{children}</select>
+    <FieldShell label={label} helper={helper} error={error}>
+      <select className="candidate-control" aria-invalid={Boolean(error) || undefined} {...props}>{children}</select>
     </FieldShell>
   );
 }
 
-export function CandidateTextarea({ label, helper, ...props }) {
+export function CandidateTextarea({ label, helper, error, ...props }) {
   return (
-    <FieldShell label={label} helper={helper}>
-      <textarea className="candidate-control min-h-32 resize-y" {...props} />
+    <FieldShell label={label} helper={helper} error={error}>
+      <textarea className="candidate-control min-h-32 resize-y" aria-invalid={Boolean(error) || undefined} {...props} />
     </FieldShell>
   );
 }

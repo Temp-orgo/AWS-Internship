@@ -2,6 +2,7 @@ import { Save } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { JOB_EMPLOYMENT_TYPES, JOB_POSTING_STATUSES, JOB_WORK_MODES } from "../constants";
+import { clearFieldError, fieldError, jobPostingFormSchema, validateForm } from "../validation/forms";
 
 const emptyForm = {
   title: "",
@@ -25,6 +26,7 @@ export function JobPostingForm({
   onSubmit
 }) {
   const [form, setForm] = useState(emptyForm);
+  const [errors, setErrors] = useState({});
 
   useEffect(() => {
     if (!initialValues) return;
@@ -45,27 +47,26 @@ export function JobPostingForm({
 
   function updateField(field, value) {
     setForm((current) => ({ ...current, [field]: value }));
+    setErrors((current) => clearFieldError(current, field));
   }
 
   function handleSubmit(event) {
     event.preventDefault();
-    const payload = {
-      title: form.title,
-      description: form.description,
-      requirements: form.requirements || null,
-      responsibilities: form.responsibilities || null,
-      location: form.location || null,
-      employment_type: form.employment_type,
-      work_mode: form.work_mode,
-      salary_min: form.salary_min === "" ? null : Number(form.salary_min),
-      salary_max: form.salary_max === "" ? null : Number(form.salary_max),
-      deadline: form.deadline || null
-    };
+    const validation = validateForm(jobPostingFormSchema, form);
+    if (!validation.data) {
+      setErrors(validation.errors);
+      return;
+    }
+    setErrors({});
+    const { status, ...payload } = validation.data;
     if (showStatus) {
-      payload.status = form.status;
+      payload.status = status;
     }
     onSubmit(payload);
   }
+
+  const inputClassName = "mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200";
+  const errorClassName = "mt-1 text-xs font-semibold text-rose-600";
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5 rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
@@ -76,16 +77,20 @@ export function JobPostingForm({
             required
             value={form.title}
             onChange={(event) => updateField("title", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(errors, "title")) || undefined}
+            className={inputClassName}
           />
+          {fieldError(errors, "title") && <p className={errorClassName}>{fieldError(errors, "title")}</p>}
         </label>
         <label className="block">
           <span className="text-sm font-medium text-zinc-700">Location</span>
           <input
             value={form.location}
             onChange={(event) => updateField("location", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(errors, "location")) || undefined}
+            className={inputClassName}
           />
+          {fieldError(errors, "location") && <p className={errorClassName}>{fieldError(errors, "location")}</p>}
         </label>
       </div>
 
@@ -96,8 +101,10 @@ export function JobPostingForm({
           rows="8"
           value={form.description}
           onChange={(event) => updateField("description", event.target.value)}
-          className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+          aria-invalid={Boolean(fieldError(errors, "description")) || undefined}
+          className={inputClassName}
         />
+        {fieldError(errors, "description") && <p className={errorClassName}>{fieldError(errors, "description")}</p>}
       </label>
 
       <div className="grid gap-5 md:grid-cols-2">
@@ -107,8 +114,10 @@ export function JobPostingForm({
             rows="5"
             value={form.requirements}
             onChange={(event) => updateField("requirements", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(errors, "requirements")) || undefined}
+            className={inputClassName}
           />
+          {fieldError(errors, "requirements") && <p className={errorClassName}>{fieldError(errors, "requirements")}</p>}
         </label>
         <label className="block">
           <span className="text-sm font-medium text-zinc-700">Responsibilities</span>
@@ -116,8 +125,10 @@ export function JobPostingForm({
             rows="5"
             value={form.responsibilities}
             onChange={(event) => updateField("responsibilities", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(errors, "responsibilities")) || undefined}
+            className={inputClassName}
           />
+          {fieldError(errors, "responsibilities") && <p className={errorClassName}>{fieldError(errors, "responsibilities")}</p>}
         </label>
       </div>
 
@@ -127,24 +138,28 @@ export function JobPostingForm({
           <select
             value={form.employment_type}
             onChange={(event) => updateField("employment_type", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(errors, "employment_type")) || undefined}
+            className={inputClassName}
           >
             {JOB_EMPLOYMENT_TYPES.map((value) => (
               <option key={value} value={value}>{value}</option>
             ))}
           </select>
+          {fieldError(errors, "employment_type") && <p className={errorClassName}>{fieldError(errors, "employment_type")}</p>}
         </label>
         <label className="block">
           <span className="text-sm font-medium text-zinc-700">Work mode</span>
           <select
             value={form.work_mode}
             onChange={(event) => updateField("work_mode", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(errors, "work_mode")) || undefined}
+            className={inputClassName}
           >
             {JOB_WORK_MODES.map((value) => (
               <option key={value} value={value}>{value}</option>
             ))}
           </select>
+          {fieldError(errors, "work_mode") && <p className={errorClassName}>{fieldError(errors, "work_mode")}</p>}
         </label>
         <label className="block">
           <span className="text-sm font-medium text-zinc-700">Salary min</span>
@@ -153,8 +168,10 @@ export function JobPostingForm({
             min="0"
             value={form.salary_min}
             onChange={(event) => updateField("salary_min", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(errors, "salary_min")) || undefined}
+            className={inputClassName}
           />
+          {fieldError(errors, "salary_min") && <p className={errorClassName}>{fieldError(errors, "salary_min")}</p>}
         </label>
         <label className="block">
           <span className="text-sm font-medium text-zinc-700">Salary max</span>
@@ -163,8 +180,10 @@ export function JobPostingForm({
             min="0"
             value={form.salary_max}
             onChange={(event) => updateField("salary_max", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(errors, "salary_max")) || undefined}
+            className={inputClassName}
           />
+          {fieldError(errors, "salary_max") && <p className={errorClassName}>{fieldError(errors, "salary_max")}</p>}
         </label>
       </div>
 
@@ -175,8 +194,10 @@ export function JobPostingForm({
             type="date"
             value={form.deadline}
             onChange={(event) => updateField("deadline", event.target.value)}
-            className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+            aria-invalid={Boolean(fieldError(errors, "deadline")) || undefined}
+            className={inputClassName}
           />
+          {fieldError(errors, "deadline") && <p className={errorClassName}>{fieldError(errors, "deadline")}</p>}
         </label>
         {showStatus && (
           <label className="block">
@@ -184,12 +205,14 @@ export function JobPostingForm({
             <select
               value={form.status}
               onChange={(event) => updateField("status", event.target.value)}
-              className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-200"
+              aria-invalid={Boolean(fieldError(errors, "status")) || undefined}
+              className={inputClassName}
             >
               {JOB_POSTING_STATUSES.map((value) => (
                 <option key={value} value={value}>{value}</option>
               ))}
             </select>
+            {fieldError(errors, "status") && <p className={errorClassName}>{fieldError(errors, "status")}</p>}
           </label>
         )}
       </div>

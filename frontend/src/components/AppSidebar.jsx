@@ -3,6 +3,8 @@ import { useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Tooltip, TooltipTrigger } from "react-aria-components";
 
+import { parseWorkspaceSearch } from "../validation/forms";
+
 function isNavItemActive(item, pathname) {
   if (item.to === "/applications") {
     return pathname === "/applications" || /^\/applications\/\d+(\/edit)?$/.test(pathname);
@@ -82,26 +84,38 @@ function SidebarNavigation({ navItems, isCollapsed }) {
 function SidebarSearch() {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
 
   function handleSubmit(event) {
     event.preventDefault();
-    const normalizedQuery = query.trim();
-    navigate(normalizedQuery ? `/search?q=${encodeURIComponent(normalizedQuery)}` : "/search");
+    const parsed = parseWorkspaceSearch(query);
+    if (parsed.error) {
+      setError(parsed.error);
+      return;
+    }
+    setError("");
+    navigate(parsed.query ? `/search?q=${encodeURIComponent(parsed.query)}` : "/search");
   }
 
   return (
-    <form className="app-sidebar__search" onSubmit={handleSubmit} role="search">
+    <form className="app-sidebar__search" onSubmit={handleSubmit} role="search" aria-label="Search workspace">
       <div className="app-sidebar__search-input-wrapper">
         <Search className="h-4 w-4 app-sidebar__search-icon" />
         <input
           type="text"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setError("");
+          }}
           placeholder="Search workspace"
+          maxLength={80}
           className="app-sidebar__search-input"
           aria-label="Search workspace"
+          aria-invalid={Boolean(error) || undefined}
         />
       </div>
+      {error && <p className="app-sidebar__search-error">{error}</p>}
     </form>
   );
 }

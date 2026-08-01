@@ -21,6 +21,7 @@ import {
   formatDateTime
 } from "../components/candidate/CandidateUI";
 import { useIdempotencyKeys } from "../hooks/useIdempotencyKeys";
+import { candidateApplySchema, clearFieldError, fieldError, validateDocumentFile, validateForm } from "../validation/forms";
 
 export function CandidateApply() {
   const { jobId } = useParams();
@@ -33,6 +34,7 @@ export function CandidateApply() {
   const [uploadFile, setUploadFile] = useState(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -61,6 +63,7 @@ export function CandidateApply() {
   }, [jobId]);
 
   function toggleDocument(documentId) {
+    setFieldErrors((current) => clearFieldError(current, "document_ids"));
     setSelectedDocumentIds((current) =>
       current.includes(documentId)
         ? current.filter((id) => id !== documentId)
@@ -75,10 +78,17 @@ export function CandidateApply() {
       setError("Wait for the CV upload to finish before applying.");
       return;
     }
-    if (selectedDocumentIds.length === 0) {
-      setError("Select or upload at least one document before applying.");
+    const validation = validateForm(candidateApplySchema, {
+      cover_letter_text: coverLetterText,
+      candidate_note: candidateNote,
+      document_ids: selectedDocumentIds
+    });
+    if (!validation.data) {
+      setFieldErrors(validation.errors);
+      setError(validation.formError);
       return;
     }
+    setFieldErrors({});
     const actionId = `apply:${jobId}`;
     const idempotencyKey = getKey(actionId);
     submitInFlightRef.current = true;
@@ -87,9 +97,9 @@ export function CandidateApply() {
     setIsSubmitting(true);
     try {
       const response = await applyToJob(jobId, {
-        cover_letter_text: coverLetterText || null,
-        candidate_note: candidateNote || null,
-        document_ids: selectedDocumentIds
+        cover_letter_text: validation.data.cover_letter_text,
+        candidate_note: validation.data.candidate_note,
+        document_ids: validation.data.document_ids
       }, idempotencyKey);
       clearKey(actionId);
       if (isIdempotencyReplay(response)) {
@@ -113,6 +123,11 @@ export function CandidateApply() {
   async function uploadCv(selectedFile) {
     const fileToUpload = selectedFile || uploadFile;
     if (!fileToUpload || isUploading) return;
+    const fileError = validateDocumentFile(fileToUpload);
+    if (fileError) {
+      setError(fileError);
+      return;
+    }
     setError("");
     setSuccess("");
     setIsUploading(true);
@@ -171,15 +186,23 @@ export function CandidateApply() {
                 label="Cover letter"
                 rows="8"
                 value={coverLetterText}
-                onChange={(event) => setCoverLetterText(event.target.value)}
+                onChange={(event) => {
+                  setCoverLetterText(event.target.value);
+                  setFieldErrors((current) => clearFieldError(current, "cover_letter_text"));
+                }}
                 helper="Optional. Keep it specific to the role and company."
+                error={fieldError(fieldErrors, "cover_letter_text")}
               />
               <CandidateTextarea
                 label="Candidate note"
                 rows="4"
                 value={candidateNote}
-                onChange={(event) => setCandidateNote(event.target.value)}
+                onChange={(event) => {
+                  setCandidateNote(event.target.value);
+                  setFieldErrors((current) => clearFieldError(current, "candidate_note"));
+                }}
                 helper="Optional private context for HR, such as availability or preferred schedule."
+                error={fieldError(fieldErrors, "candidate_note")}
               />
             </div>
           </CandidateSection>
@@ -190,6 +213,9 @@ export function CandidateApply() {
                 <CandidateEmptyState title="No uploaded documents yet">
                   Upload a CV in the panel beside this form, or add documents from your tracker.
                 </CandidateEmptyState>
+              )}
+              {fieldError(fieldErrors, "document_ids") && (
+                <p className="text-sm font-semibold text-rose-600">{fieldError(fieldErrors, "document_ids")}</p>
               )}
               {documents.map((document) => {
                 const selected = selectedDocumentIds.includes(document.id);

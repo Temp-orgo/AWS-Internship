@@ -680,3 +680,78 @@ jobs:
             echo "- Public ALB runs only when ENABLE_ALB_INGRESS=true."
             echo "- Frontend deploy runs only when FRONTEND_DEPLOY_ENABLED=true and a CloudFront distribution exists or CREATE_CLOUDFRONT=true."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  complete:
+    name: Complete Job
+    needs:
+      - validate
+      - restore-compute
+      - build-images
+      - deploy-app
+      - deploy-public
+      - ensure-cloudfront
+      - deploy-frontend
+      - rollout-eks
+      - production-summary
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Require successful workflow result
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_MODE: ${{ inputs.mode || 'pull_request' }}
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          RESTORE_COMPUTE_RESULT: ${{ needs.restore-compute.result }}
+          BUILD_IMAGES_RESULT: ${{ needs.build-images.result }}
+          DEPLOY_APP_RESULT: ${{ needs.deploy-app.result }}
+          DEPLOY_PUBLIC_RESULT: ${{ needs.deploy-public.result }}
+          ENSURE_CLOUDFRONT_RESULT: ${{ needs.ensure-cloudfront.result }}
+          DEPLOY_FRONTEND_RESULT: ${{ needs.deploy-frontend.result }}
+          ROLLOUT_EKS_RESULT: ${{ needs.rollout-eks.result }}
+          PRODUCTION_SUMMARY_RESULT: ${{ needs.production-summary.result }}
+        run: |
+          set -euo pipefail
+
+          fail=0
+
+          require_success() {
+            local job_name="$1"
+            local result="$2"
+            if [[ "$result" != "success" ]]; then
+              echo "${job_name} must succeed, but result was ${result}." >&2
+              fail=1
+            fi
+          }
+
+          reject_failed_or_cancelled() {
+            local job_name="$1"
+            local result="$2"
+            case "$result" in
+              failure|cancelled)
+                echo "${job_name} finished with ${result}." >&2
+                fail=1
+                ;;
+            esac
+          }
+
+          if [[ "$EVENT_NAME" == "pull_request" || "$WORKFLOW_MODE" != "rollout" ]]; then
+            require_success "Validate" "$VALIDATE_RESULT"
+          fi
+
+          if [[ "$WORKFLOW_MODE" == "rollout" ]]; then
+            require_success "Rollout EKS Workloads" "$ROLLOUT_EKS_RESULT"
+          fi
+
+          require_success "Production Summary" "$PRODUCTION_SUMMARY_RESULT"
+
+          reject_failed_or_cancelled "Restore EKS Compute" "$RESTORE_COMPUTE_RESULT"
+          reject_failed_or_cancelled "Build And Push Images" "$BUILD_IMAGES_RESULT"
+          reject_failed_or_cancelled "Deploy EKS App" "$DEPLOY_APP_RESULT"
+          reject_failed_or_cancelled "Deploy Public ALB" "$DEPLOY_PUBLIC_RESULT"
+          reject_failed_or_cancelled "Ensure CloudFront" "$ENSURE_CLOUDFRONT_RESULT"
+          reject_failed_or_cancelled "Deploy Frontend" "$DEPLOY_FRONTEND_RESULT"
+          reject_failed_or_cancelled "Rollout EKS Workloads" "$ROLLOUT_EKS_RESULT"
+
+          exit "$fail"

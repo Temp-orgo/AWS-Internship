@@ -29,6 +29,7 @@ import { Link, Navigate, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
 import { LogoMarquee } from "../components/home/LogoMarquee";
+import { parseWorkspaceSearch } from "../validation/forms";
 import "./Homepage.css";
 
 const images = {
@@ -650,6 +651,7 @@ function FinalCta() {
 export function Homepage() {
   const [showBranches, setShowBranches] = useState(false);
   const [heroSearch, setHeroSearch] = useState("");
+  const [heroSearchError, setHeroSearchError] = useState("");
   const shouldReduceMotion = useReducedMotion();
   const navigate = useNavigate();
   const { isAuthenticated, user } = useAuth();
@@ -661,8 +663,14 @@ export function Homepage() {
 
   function handleHeroSearch(event) {
     event.preventDefault();
+    const parsed = parseWorkspaceSearch(heroSearch);
+    if (parsed.error) {
+      setHeroSearchError(parsed.error);
+      return;
+    }
+    setHeroSearchError("");
     const params = new URLSearchParams();
-    if (heroSearch.trim()) params.set("keyword", heroSearch.trim());
+    if (parsed.query) params.set("keyword", parsed.query);
     navigate(`/candidate/jobs${params.toString() ? `?${params.toString()}` : ""}`);
   }
 
@@ -684,11 +692,17 @@ export function Homepage() {
                 <input
                   id="homepage-internship-search"
                   value={heroSearch}
-                  onChange={(event) => setHeroSearch(event.target.value)}
+                  onChange={(event) => {
+                    setHeroSearch(event.target.value);
+                    setHeroSearchError("");
+                  }}
                   placeholder="Try product design, data, backend..."
+                  maxLength={80}
+                  aria-invalid={Boolean(heroSearchError) || undefined}
                 />
                 <button type="submit">Search</button>
               </div>
+              {heroSearchError && <p className="homepage-search__error">{heroSearchError}</p>}
             </form>
             <div className="homepage-hero__actions">
               <Link to="/register" className="homepage-button homepage-button--primary">

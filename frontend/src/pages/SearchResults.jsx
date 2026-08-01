@@ -28,6 +28,7 @@ import {
   formatStatusLabel
 } from "../components/candidate/CandidateUI";
 import { useAuth } from "../context/AuthContext";
+import { parseWorkspaceSearch } from "../validation/forms";
 
 const sharedRoutes = [
   {
@@ -224,6 +225,7 @@ export function SearchResults() {
   const [remoteItems, setRemoteItems] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  const [fieldError, setFieldError] = useState("");
 
   useEffect(() => {
     setQuery(searchParams.get("q") || "");
@@ -281,8 +283,13 @@ export function SearchResults() {
 
   function handleSubmit(event) {
     event.preventDefault();
-    const normalizedValue = query.trim();
-    setSearchParams(normalizedValue ? { q: normalizedValue } : {});
+    const parsed = parseWorkspaceSearch(query);
+    if (parsed.error) {
+      setFieldError(parsed.error);
+      return;
+    }
+    setFieldError("");
+    setSearchParams(parsed.query ? { q: parsed.query } : {});
   }
 
   return (
@@ -311,14 +318,20 @@ export function SearchResults() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--candidate-muted)]" aria-hidden="true" />
             <input
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setFieldError("");
+              }}
               placeholder="Search jobs, applications, chat, settings..."
+              maxLength={80}
+              aria-invalid={Boolean(fieldError) || undefined}
               className="candidate-control m-0 min-h-12 pl-9"
             />
+            {fieldError && <span className="candidate-helper text-rose-600">{fieldError}</span>}
           </label>
-          <CandidateButton type="submit" className="min-h-12">
+          <CandidateButton type="submit" className="min-h-12" disabled={isLoading}>
             <Search className="h-4 w-4" aria-hidden="true" />
-            Search
+            {isLoading ? "Searching" : "Search"}
           </CandidateButton>
         </div>
       </form>

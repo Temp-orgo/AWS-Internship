@@ -1,4 +1,7 @@
-import { uploadImageToS3 } from "../lib/s3Storage.js";
+import {
+  buildStoredMessagePayload,
+  messagePayloadErrorResponse,
+} from "../lib/messagePayload.js";
 import { messagesRepo, usersRepo } from "../repositories/chatRepository.js";
 import { io, userSocketMap } from "../server.js";
 
@@ -97,17 +100,14 @@ export const markMessagesAsSeen = async (req, res) => {
 
 export const sendMessage = async (req, res) => {
   try {
-    const { text, image, clientMessageId } = req.body;
+    const { text, image, attachments, clientMessageId } = req.body;
     const receiverId = req.params.id;
     const senderId = req.user._id;
 
-    if (!text && !image) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Message must have text or image" });
-    }
-
-    const imageUrl = await uploadImageToS3(image, {
+    const storedPayload = await buildStoredMessagePayload({
+      text,
+      image,
+      attachments,
       folder: "messages",
       ownerId: senderId,
     });
@@ -115,8 +115,9 @@ export const sendMessage = async (req, res) => {
     const newMessage = await messagesRepo.create({
       sender: senderId,
       receiver: receiverId,
-      text,
-      image: imageUrl,
+      text: storedPayload.text,
+      image: storedPayload.image,
+      attachments: storedPayload.attachments,
       clientMessageId,
     });
 
@@ -144,6 +145,10 @@ export const sendMessage = async (req, res) => {
       .status(newMessage.idempotencyReplay ? 200 : 201)
       .json({ success: true, message: newMessage });
   } catch (error) {
+    const payloadError = messagePayloadErrorResponse(error);
+    if (payloadError) {
+      return res.status(payloadError.status).json(payloadError.body);
+    }
     console.error("Error sending message:", error);
     res
       .status(500)

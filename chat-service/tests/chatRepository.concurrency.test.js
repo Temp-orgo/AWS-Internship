@@ -167,4 +167,33 @@ describe("chat repository concurrency policy", () => {
     const [message] = await scanAll(CHAT_TABLES.messages);
     expect(message.seenBy).toEqual(["hr-1"]);
   });
+
+  it("stores attachment metadata with a message without affecting idempotency", async () => {
+    await messagesRepo.create({
+      sender: "candidate-1",
+      receiver: "hr-1",
+      text: "",
+      attachments: [
+        {
+          name: "portfolio.pdf",
+          contentType: "application/pdf",
+          size: 1024,
+          url: "https://cdn.example.test/chat/portfolio.pdf",
+          s3Key: "chat/messages/candidate-1/portfolio.pdf",
+        },
+      ],
+      clientMessageId: "attachment-123",
+    });
+
+    const [message] = await scanAll(CHAT_TABLES.messages);
+    expect(message.attachments).toEqual([
+      {
+        name: "portfolio.pdf",
+        contentType: "application/pdf",
+        size: 1024,
+        url: "https://cdn.example.test/chat/portfolio.pdf",
+        s3Key: "chat/messages/candidate-1/portfolio.pdf",
+      },
+    ]);
+  });
 });
